@@ -47,7 +47,7 @@ const shownKg=ex=>ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex
 const rx=ex=>`${ex.sets||'?'}×${ex.reps||'?'}${ex.rpe?' @'+ex.rpe:''}${ex.tempo?' · '+ex.tempo:''}`;
 function sbdOf(day){
   const by={};
-  day.exercises.forEach(ex=>{ const m=liftOf(ex.workout); if(!m) return; (by[m.lift]=by[m.lift]||[]).push({ex,main:m.main}); });
+  day.exercises.forEach(ex=>{ if(ex.test1rm) return; const m=liftOf(ex.workout); if(!m) return; (by[m.lift]=by[m.lift]||[]).push({ex,main:m.main}); });
   return by;
 }
 
@@ -302,5 +302,58 @@ $('det-clip-link').addEventListener('click',showInDetector);
   let sx=null; $('drawer').addEventListener('touchstart',e=>{ sx=e.touches[0].clientX; },{passive:true});
   $('drawer').addEventListener('touchend',e=>{ if(sx!=null&&e.changedTouches[0].clientX-sx<-50) closeDr(); sx=null; });
 }
-window.TLPRO={liftOf,openCam,closeCam,openSheet,todayDay,attachClip,findClip,scrollToToday,isOpen:()=>open};   // for testing
+// ── 1RM test: a PR attempt as its own exercise (squat / bench / deadlift) ──
+const PR_NAME={SQ:'Squat 1RM',BP:'Bench Press 1RM',DL:'Deadlift 1RM'};
+function prModal(html){
+  let m=$('pr-modal'); if(!m){ document.body.insertAdjacentHTML('beforeend','<div id="pr-modal" class="modal-overlay hidden"><div class="modal" id="pr-modal-box"></div></div>'); m=$('pr-modal');
+    m.addEventListener('click',e=>{ if(e.target===m) m.classList.add('hidden'); }); }
+  $('pr-modal-box').innerHTML=html; m.classList.remove('hidden'); return m;
+}
+window.TLPRO_add1rm=function(day){
+  const m=prModal(`<div class="modal-title">🏆 1RM 테스트</div><div class="modal-sub">어떤 종목의 1RM을 측정할까요?</div>
+    <div class="pr-pick">${['SQ','BP','DL'].map(k=>`<button data-l="${k}">${k}<span>${lifts.current[k]?'현재 '+fmtW(lifts.current[k]):'기록 없음'}</span></button>`).join('')}</div>
+    <div class="modal-btns"><button class="modal-btn sec" id="pr-cancel">취소</button></div>`);
+  $('pr-cancel').onclick=()=>m.classList.add('hidden');
+  m.querySelectorAll('.pr-pick button').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.l; m.classList.add('hidden'); pushUndo();
+    const ex=makeEx(); Object.assign(ex,{workout:PR_NAME[k],test1rm:k,sets:'1',reps:'1',rpe:'10',weightKg:lifts.current[k]||null});
+    day.exercises.push(ex); renderProgram(); autoSave(); setTimeout(()=>openExDetail(ex,day),50);
+    showToast('무게를 실제로 든 무게로 바꾸고 ✓ 로 완료하세요',3200);
+  });
+};
+function prWeight(ex){ const s=(ex.setReps||[]).find(r=>r&&r.weightKg); return s?s.weightKg:ex.weightKg; }
+function checkPR(ex,day){
+  if(!ex||!ex.test1rm||!ex.done||ex.prChecked) return;
+  const k=ex.test1rm, w=prWeight(ex), cur=lifts.current[k]||0;
+  if(!w){ showToast('1RM 테스트: 든 무게를 넣어주세요'); return; }
+  ex.prChecked=true;
+  const date=(day&&day.date)||new Date().toISOString().slice(0,10);
+  if(w>cur){
+    const m=prModal(`<div class="modal-title">🎉 새 PR!</div><div class="pr-big">${k} ${fmtW(w)}</div>
+      <div class="modal-sub">${cur?'이전 1RM '+fmtW(cur)+' → +'+fmtW(w-cur):'첫 1RM 기록'} · ${date}</div>
+      <div class="modal-sub">PRs 페이지의 1RM을 이 무게로 바꿀까요? 그 1RM으로 RPE 무게가 다시 계산돼요.</div>
+      <div class="modal-btns"><button class="modal-btn sec" id="pr-no">기록만</button><button class="modal-btn primary" id="pr-yes">1RM 갱신</button></div>`);
+    const log=upd=>{ lifts.prs=lifts.prs||[]; lifts.prs.push({lift:k,kg:+w.toFixed(1),prev:cur||null,date,applied:upd}); ex.prResult=`🎉 PR ${fmtW(w)}`; };
+    $('pr-yes').onclick=()=>{ pushUndo(); log(true); lifts.current[k]=+w.toFixed(1); m.classList.add('hidden'); renderProgram(); renderStats(); autoSave(); showToast(`${k} 1RM ${fmtW(w)} 로 갱신 ✓`,2800); };
+    $('pr-no').onclick=()=>{ log(false); m.classList.add('hidden'); renderProgram(); renderStats(); autoSave(); };
+  } else {
+    ex.prResult=`${fmtW(w)} 성공 (PR ${fmtW(cur)})`; renderProgram(); autoSave();
+    showToast(`${k} ${fmtW(w)} 성공 — 현재 PR ${fmtW(cur)}`,2800);
+  }
+}
+// the tracker marks an exercise done from the ✓ box or the last set's check; look right after
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#det-check,.set-row-check')) return;
+  setTimeout(()=>{ if(currentDetailEx) checkPR(currentDetailEx.ex,currentDetailEx.day); },0);
+});
+// PR history on the PRs page
+function renderPRs(){
+  const box=$('pr-history'); if(!box) return;
+  const list=(lifts.prs||[]).slice().reverse();
+  if(!list.length){ box.innerHTML='<div class="pr-empty">프로그램의 날짜 카드에서 🏆 1RM 테스트를 추가하면 여기에 쌓여요.</div>'; return; }
+  box.innerHTML=list.map(p=>`<div class="pr-item"><span class="pr-l">${p.lift}</span><span class="pr-kg">${fmtW(p.kg)}</span>
+    <span class="pr-d">${p.date}<br>${p.prev?`<span class="pr-up">+${fmtW(p.kg-p.prev)}</span>`:'첫 기록'}${p.applied===false?' · 1RM 미반영':''}</span></div>`).join('');
+}
+const _renderStats=renderStats; window.renderStats=function(){ _renderStats(); renderPRs(); };
+window.TLPRO={checkPR,liftOf,openCam,closeCam,openSheet,todayDay,attachClip,findClip,scrollToToday,isOpen:()=>open};   // for testing
 })();

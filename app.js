@@ -821,7 +821,7 @@ function renderDay(day,block,week,di,curId){
       const setsStr=ex.sets?(ex.setsCompleted||0)+'/'+ex.sets+' sets':'';
       row.innerHTML='<div class="ex-sum-left">'
           +'<div class="ex-sum-name">'+(ex.done?'<span class="ex-done-check">✓</span> ':'')+ex.workout+'</div>'
-          +'<div class="ex-sum-meta">'+(ex.reps?ex.reps+' reps':'')+(setsStr?' · '+setsStr:'')+'</div>'
+          +'<div class="ex-sum-meta">'+(ex.test1rm?'<span class="pr-tag">1RM 테스트</span>'+(lifts.current[ex.test1rm]?' · 현재 '+fmt(lifts.current[ex.test1rm]):'')+(ex.prResult?' · '+ex.prResult:''):(ex.reps?ex.reps+' reps':'')+(setsStr?' · '+setsStr:''))+'</div>'
         +'</div>'
         +'<div class="ex-sum-right">'
           +'<div class="ex-sum-weight-wrap">'
@@ -869,7 +869,11 @@ function renderDay(day,block,week,di,curId){
       // Auto open detail
       setTimeout(()=>openExDetail(ex,day),50);
     });
-    exWrap.appendChild(addBtn);
+    // 1RM test (squat / bench / deadlift only) — see pro.js
+    const prBtn=document.createElement('button');prBtn.className='day-add-ex-btn day-add-1rm-btn';prBtn.textContent='🏆 1RM 테스트';
+    prBtn.addEventListener('click',()=>{ if(window.TLPRO_add1rm) window.TLPRO_add1rm(day); });
+    const addRow=document.createElement('div');addRow.className='day-add-row';addRow.appendChild(addBtn);addRow.appendChild(prBtn);
+    exWrap.appendChild(addRow);
     card.appendChild(exWrap);
   }
 

@@ -451,6 +451,19 @@ body{padding-top:calc(54px + env(safe-area-inset-top))}
 #det-clip-tabs{display:flex;gap:4px}#det-clip-tabs button{min-width:26px;height:22px;border-radius:6px;border:1px solid var(--border);background:var(--s2);color:var(--text2);font:700 10px var(--fb);letter-spacing:0;padding:0 5px}#det-clip-tabs button.on{background:var(--acc-dim);color:var(--acc);border-color:var(--acc)}
 .det-note-sec{flex:1;display:flex;flex-direction:column}
 .det-note-sec .det-note-ta{flex:1;min-height:140px}
+/* 1RM test */
+#pr-modal{z-index:1000}
+.day-add-row{display:flex;gap:6px}.day-add-row .day-add-ex-btn{flex:1}
+.day-add-1rm-btn{color:var(--acc)!important;border-color:rgba(224,108,0,.35)!important}
+.pr-tag{display:inline-block;padding:1px 6px;border-radius:5px;background:var(--acc-dim);color:var(--acc);font-weight:800;font-size:10px;letter-spacing:.02em}
+.pr-pick{display:flex;gap:8px;margin:14px 0 4px}.pr-pick button{flex:1;height:56px;border-radius:12px;border:1px solid var(--border);background:var(--s2);color:var(--text);font:800 15px var(--fb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.pr-pick button span{font:600 11px var(--fb);color:var(--text2)}
+.pr-history{display:flex;flex-direction:column;gap:6px;margin-bottom:24px}
+.pr-item{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;background:var(--s1);border:1px solid var(--border)}
+.pr-item .pr-l{width:34px;font-weight:800;color:var(--acc)}.pr-item .pr-kg{font-weight:800;font-size:16px;color:var(--text)}
+.pr-item .pr-d{margin-left:auto;text-align:right;font-size:11px;color:var(--text2);line-height:1.4}.pr-item .pr-up{color:#3ecf8e;font-weight:800}
+.pr-empty{font-size:12px;color:var(--text3);padding:12px 2px}
+.pr-big{font-size:34px;font-weight:900;color:var(--acc);margin:8px 0 2px}
 /* Inter, tabular numbers */
 body{font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.005em}
 #pro-sheet{position:fixed;inset:0;z-index:950;background:rgba(0,0,0,.75);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center}
@@ -562,6 +575,8 @@ body.drawer-open #drawer{transform:none}body.drawer-open #drawer-bg{opacity:1;po
     <div class="total-card"><div class="total-lbl">Target</div><div class="total-val" id="tot-tgt" style="color:var(--text2)">—</div></div>
     <div class="total-card"><div class="total-lbl">Dots</div><div class="total-val" id="tot-dots" style="color:var(--text2)">—</div></div>
   </div>
+  <div class="slabel">PR 기록</div>
+  <div id="pr-history" class="pr-history"></div>
 </div>
 
 <!-- RPE -->
