@@ -1408,13 +1408,15 @@ function parseSheet(rows,name){
           tempo:cells.findIndex(v=>v==='TEMPO'),
           sets:cells.findIndex(v=>v==='SETS'),
           reps:cells.findIndex(v=>v==='REPS'),
-          done:cells.findIndex(v=>v==='✓'||v==='DONE')
+          done:cells.findIndex(v=>v==='✓'||v==='DONE'),
+          date:cells.findIndex(v=>v==='DATE'),
+          note:cells.findIndex(v=>v==='NOTE'||v==='NOTES')
         };
         headerIdx=i; break;
       }
     }
     // Fallback to fixed layout if no header found
-    if(!H){H={week:1,day:2,num:3,workout:4,rpe:5,lb:6,kg:8,tempo:10,sets:11,reps:12,done:13};headerIdx=-1;}
+    if(!H){H={week:1,day:2,num:3,workout:4,rpe:5,lb:6,kg:8,tempo:10,sets:11,reps:12,done:13,date:-1,note:14};headerIdx=-1;}
     console.log('Header row:',headerIdx,'map:',H);
 
     const get=(r,i)=>(i>=0&&r[i]!=null)?String(r[i]).trim():'';
@@ -1435,6 +1437,11 @@ function parseSheet(rows,name){
       const reps=get(row,H.reps);
       const doneCell=get(row,H.done);
       const isDone=doneCell==='✓'||doneCell.toLowerCase()==='v';
+      const note=get(row,H.note);
+      // DATE: 2026-12-07, 12/7/2026 … → YYYY-MM-DD
+      let date=get(row,H.date);
+      if(date){ const m=date.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/); if(m) date=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+        else { const d=new Date(date); date=isNaN(d)?'':new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); } }
 
       // Weight: prefer kg, else convert lb
       let wtKg=null;
@@ -1451,25 +1458,32 @@ function parseSheet(rows,name){
         }
       }
 
-      // New day
+      // New day (the same DAY written on every row stays one day)
       if(dyCell&&/day/i.test(dyCell)){
         if(!cw){cw={id:uid(),label:'Week 1',weekNum:1,date:'',done:false,days:[]};block.weeks.push(cw);}
-        cd={id:uid(),name:dyCell,date:'',done:false,archived:false,exercises:[]};
-        cw.days.push(cd);
+        if(!cd||cd.name!==dyCell||!cw.days.includes(cd)){
+          cd={id:uid(),name:dyCell,date:'',done:false,archived:false,exercises:[]};
+          cw.days.push(cd);
+        }
       }
+      if(date&&cd&&!cd.date) cd.date=date;
 
       // Exercise row
       if(workout&&!/^(workout|exercise)$/i.test(workout)){
         if(!cw){cw={id:uid(),label:'Week 1',weekNum:1,date:'',done:false,days:[]};block.weeks.push(cw);}
         if(!cd){cd={id:uid(),name:'Day 1',date:'',done:false,archived:false,exercises:[]};cw.days.push(cd);}
         exNames.add(workout);
-        cd.exercises.push({
+        const ex={
           id:uid(),workout,rpe,tempo,
           sets:sets,reps:reps,
-          done:isDone,note:'',
+          done:isDone,note:note,
           setsCompleted:isDone?(parseInt(sets)||0):0,
           setReps:[],weightKg:wtKg
-        });
+        };
+        // "Squat 1RM" / "Bench Press 1RM" / "Deadlift 1RM" → 1RM test (TATELIFT PRO)
+        const t=/\b1\s*RM\b/i.test(workout)?(/squat|\bsq\b/i.test(workout)?'SQ':/bench|\bbp\b/i.test(workout)?'BP':/deadlift|\bdl\b/i.test(workout)?'DL':null):null;
+        if(t){ ex.test1rm=t; if(!ex.sets)ex.sets='1'; if(!ex.reps)ex.reps='1'; if(!ex.rpe)ex.rpe='10'; if(ex.weightKg==null)ex.weightKg=lifts.current[t]||null; }
+        cd.exercises.push(ex);
       }
     });
 
@@ -1485,10 +1499,10 @@ function parseSheet(rows,name){
 function backupToExcel(silent=false){
   const wb=XLSX.utils.book_new();
   blocks.filter(b=>!b.archived).forEach(block=>{
-    const rows=[['','WEEK','DAY','#','WORKOUT','RPE','','','WEIGHT (kg)','','TEMPO','SETS','REPS','DONE','NOTE']];
+    const rows=[['WEEK','DAY','DATE','#','WORKOUT','SETS','REPS','RPE','TEMPO','WEIGHT (kg)','NOTE','DONE']];
     block.weeks.forEach(week=>{week.days.forEach(day=>{day.exercises.forEach((ex,ei)=>{
       const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
-      rows.push(['',ei===0?week.label:'',ei===0?day.name:'',ei+1,ex.workout,ex.rpe,'','',kg?Math.round(kg):'','',ex.tempo,ex.sets,ex.reps,ex.done?'V':'',ex.note||'']);
+      rows.push([ei===0?week.label:'',ei===0?day.name:'',ei===0?(day.date||''):'',ei+1,ex.workout,ex.sets,ex.reps,ex.rpe,ex.tempo,ex.weightKg!=null?+(+ex.weightKg).toFixed(1):'',ex.note||'',ex.done?'V':'']);
     });});});
     XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),block.name.slice(0,31));
   });
