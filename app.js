@@ -76,7 +76,7 @@ const SAVE_KEY='tl_prog_v4',LOG_KEY='tl_log_v4',LIFT_KEY='tl_lifts_v4',SETTINGS_
 let displayUnit='kg';
 let lifts={current:{SQ:270,BP:165,DL:265,OHP:70},target:{SQ:320,BP:185,DL:320,OHP:null},bw:102,dots:411.35};
 let blocks=[];
-let settings={accentColor:'#e06c00',timerDuration:180,timerAuto:true,defaultUnit:'kg'};
+let settings={accentColor:'#e06c00',timerDuration:180,timerAuto:true,timerSound:false,defaultUnit:'kg'};
 let pendingConfirm=null,activeNote=null;
 let timerInterval=null,timerRemaining=0,timerTotal=0;
 let undoStack=[];
@@ -175,6 +175,7 @@ function applySettings(){
   const ci=document.getElementById('acc-color-input');if(ci)ci.value=settings.accentColor;
   const td=document.getElementById('timer-duration');if(td)td.value=settings.timerDuration;
   const ta=document.getElementById('timer-auto');if(ta)ta.checked=settings.timerAuto;
+  const tsn=document.getElementById('timer-sound');if(tsn)tsn.checked=!!settings.timerSound;
   displayUnit=settings.defaultUnit||'kg';
   document.querySelectorAll('.seg-btn[data-unit]').forEach(b=>b.classList.toggle('active',b.dataset.unit===displayUnit));
   document.querySelectorAll('[data-sunit]').forEach(b=>b.classList.toggle('active',b.dataset.sunit===displayUnit));
@@ -309,7 +310,7 @@ function timerAudio(){
   _beepAudio=new Audio(wavURL(1.3,[[880,0,.28],[880,.4,.68],[1175,.8,1.25]],0.8));
 }
 function playTimerSound(){
-  try{ timerAudio(); _beepAudio.currentTime=0; const p=_beepAudio.play(); if(p&&p.catch)p.catch(()=>{}); }catch(e){}
+  if(settings.timerSound) try{ timerAudio(); _beepAudio.currentTime=0; const p=_beepAudio.play(); if(p&&p.catch)p.catch(()=>{}); }catch(e){}
   try{ navigator.vibrate&&navigator.vibrate([300,150,300,150,500]); }catch(e){}
 }
 function swTimer(msg){ try{ navigator.serviceWorker&&navigator.serviceWorker.controller&&navigator.serviceWorker.controller.postMessage(msg); }catch(e){} }
@@ -319,10 +320,11 @@ function startTimer(exerciseName){
   timerEnd=Date.now()+timerTotal*1000;
   const tl=document.getElementById('timer-label');if(tl)tl.textContent='Rest — '+timerName;
   const to=document.getElementById('timer-overlay');if(to)to.classList.remove('hidden');
-  try{ timerAudio(); _keepAudio.currentTime=0; const p=_keepAudio.play(); if(p&&p.catch)p.catch(()=>{}); _beepAudio.load(); }catch(e){}
+  // playing any audio (even silence) makes the phone lower or pause your music, so only with 휴식 끝 소리 on
+  if(settings.timerSound) try{ timerAudio(); _keepAudio.currentTime=0; const p=_keepAudio.play(); if(p&&p.catch)p.catch(()=>{}); _beepAudio.load(); }catch(e){}
   try{ if('Notification' in window&&Notification.permission==='default') Notification.requestPermission().catch(()=>{}); }catch(e){}
   swTimer({type:'timer-start',at:timerEnd,name:timerName});
-  try{ if('mediaSession' in navigator){ navigator.mediaSession.metadata=new MediaMetadata({title:'휴식 타이머',artist:timerName||'TATELIFT PRO'}); } }catch(e){}
+  if(settings.timerSound) try{ if('mediaSession' in navigator){ navigator.mediaSession.metadata=new MediaMetadata({title:'휴식 타이머',artist:timerName||'TATELIFT PRO'}); } }catch(e){}
   updateTimerDisplay();
   timerInterval=setInterval(timerTick,250);
 }
@@ -1648,6 +1650,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   document.getElementById('acc-color-input')?.addEventListener('input',e=>{settings.accentColor=e.target.value;applySettings();});
   document.getElementById('timer-duration')?.addEventListener('input',e=>settings.timerDuration=parseInt(e.target.value)||180);
   document.getElementById('timer-auto')?.addEventListener('change',e=>settings.timerAuto=e.target.checked);
+  document.getElementById('timer-sound')?.addEventListener('change',e=>{settings.timerSound=e.target.checked;try{autoSave();}catch(x){}});
   document.querySelectorAll('[data-sunit]').forEach(btn=>{btn.addEventListener('click',()=>{settings.defaultUnit=btn.dataset.sunit;displayUnit=settings.defaultUnit;applySettings();renderStats();renderProgram();});});
   document.getElementById('btn-backup')?.addEventListener('click',()=>backupToExcel(false));
   document.getElementById('btn-reset-all')?.addEventListener('click',()=>confirmAction('Reset ALL data?','Cannot be undone.',()=>{localStorage.clear();location.reload();}));
