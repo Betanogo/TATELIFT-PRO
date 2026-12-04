@@ -185,7 +185,7 @@ async function showDetClip(ex){
     const lbl=(c.set?`세트 ${c.set} · `:'')+(c.kg?fmtW(c.kg):'')+(c.reps?` × ${c.reps}`:'');
     if(!blob){ v.style.display='none'; $('det-clip-msg').textContent=lbl+' — 이 폰에 영상 없음'; return; }
     v.style.display='block'; $('det-clip-msg').textContent=lbl;
-    detURL=URL.createObjectURL(blob); v.src=detURL; v.muted=true; v.loop=true; v.playsInline=true; v.play().catch(()=>{});
+    v.defaultMuted=true; v.muted=true; v.volume=0; detURL=URL.createObjectURL(blob); v.src=detURL; v.muted=true; v.loop=true; v.playsInline=true; v.play().catch(()=>{});
   };
   load(list.length-1);
 }

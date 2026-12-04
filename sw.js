@@ -1,6 +1,6 @@
 // TATELIFT PRO service worker — network first (always the newest code), cache only as an offline fallback.
 // Only touches its own caches: other TATELIFT apps on betanogo.github.io share this origin.
-const CACHE = 'tatelift-pro-v3';
+const CACHE = 'tatelift-pro-v4';
 const CORE = ['./', './index.html', './app.js', './pro.js', './rpe.html', './TATELIFT_PRO_template.xlsx', './manifest.webmanifest', './pro-192.png', './pro-512.png', './V3_White.png'];
 
 self.addEventListener('install', e => {

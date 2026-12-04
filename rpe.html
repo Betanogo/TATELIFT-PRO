@@ -1061,6 +1061,11 @@ let shakeWarned=0,lastSrc='',joints=[],trail=[],fileLog=[];
 let setHistory=store.get('sets',[]);
 let setNum=setHistory.length?Math.max(...setHistory.map(s=>s.n||0)):0;
 let curSetData=null,fileURL=null,fileName='',tapSnap=null,segComp=false,poseLog=[];
+// Keep every video completely silent: an element that might make sound takes the phone's audio focus and
+// YouTube / Spotify get turned down. Muted + volume 0 + audio tracks off, set before the file is attached.
+function silence(v){ if(!v) return v; try{ v.defaultMuted=true; v.muted=true; v.volume=0; v.setAttribute('muted',''); v.disableRemotePlayback=true;
+  if(v.audioTracks) for(let i=0;i<v.audioTracks.length;i++) v.audioTracks[i].enabled=false; }catch(e){} return v; }
+document.querySelectorAll('video').forEach(v=>{ silence(v); v.addEventListener('loadedmetadata',()=>silence(v)); v.addEventListener('play',()=>silence(v)); v.addEventListener('volumechange',()=>{ if(!v.muted||v.volume) silence(v); }); });
 let fps=0,fpsN=0,fpsT=performance.now(),wakeLock=null;
 const metersPerPx=()=>(cfg.plate/100)/(2*tracker.r);
 const saveSets=()=>store.set('sets',setHistory.slice(-200));
@@ -1117,7 +1122,7 @@ async function openVideo(f){
   show('edit'); setMode('edit');
   $('#edit-file').textContent=fileName; hint('영상 불러오는 중…');
   octx.clearRect(0,0,overlay.width,overlay.height);
-  video.src=fileURL; video.muted=true; video.loop=false; video.playbackRate=1;
+  silence(video); video.src=fileURL; video.muted=true; video.loop=false; video.playbackRate=1;
   try{
     await new Promise((res,rej)=>{video.onloadeddata=res;video.onerror=()=>rej(new Error('이 영상을 열 수 없어요 (형식 미지원)'));});
     video.onerror=null;
@@ -1244,7 +1249,7 @@ let thumbTok=0;
 async function buildThumbs(url){
   const tok=++thumbTok, box=$('#thumbs'), n=10; box.innerHTML='';
   const cells=[]; for(let i=0;i<n;i++){ const c=document.createElement('div'); c.className='th'; box.appendChild(c); cells.push(c); }
-  const v=document.createElement('video'); v.muted=true; v.playsInline=true; v.preload='auto'; v.src=url;
+  const v=silence(document.createElement('video')); v.playsInline=true; v.preload='auto'; v.src=url;
   try{ await new Promise((res,rej)=>{v.onloadeddata=res; v.onerror=rej; setTimeout(res,5000);}); }catch(e){ return; }
   if(!v.videoWidth) return;
   const c=document.createElement('canvas'); c.height=108; c.width=Math.max(40,Math.round(108*v.videoWidth/v.videoHeight)); const cx=c.getContext('2d');
@@ -2122,7 +2127,7 @@ async function showClip(entry){
   }
   if(!(curSetData&&curSetData.entry===entry)) return;
   box.style.display='block'; v.style.display='block'; msg.textContent='';
-  clipURL=URL.createObjectURL(blob); v.src=clipURL; v.muted=true; v.loop=true; v.playsInline=true;
+  silence(v); clipURL=URL.createObjectURL(blob); v.src=clipURL; v.muted=true; v.loop=true; v.playsInline=true;
   v.play().catch(()=>{});
 }
 // first tap shows the player controls (play/pause + slider); the clip keeps looping

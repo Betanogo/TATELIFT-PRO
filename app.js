@@ -1784,6 +1784,7 @@ window.addEventListener('DOMContentLoaded',()=>{
         ls.classList.add('hide');
         setTimeout(()=>ls.style.display='none',600);
       };
+      vid.defaultMuted=true; vid.muted=true; vid.volume=0;
       vid.addEventListener('ended',dismiss);
       vid.addEventListener('error',dismiss);
       vid.play().catch(dismiss);
