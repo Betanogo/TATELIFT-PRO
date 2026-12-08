@@ -548,6 +548,17 @@ function syncSetRows(ex,overlay){
   });
 }
 
+function updateExDone(ex,overlay){
+  const n=parseInt(ex.sets)||0; if(n<1||!ex.setReps) return;
+  const sets=ex.setReps.slice(0,n); ex.setsCompleted=sets.filter(s=>s.done).length;
+  const all=sets.length===n&&sets.every(s=>s.done);
+  if(all===!!ex.done) return;
+  ex.done=all;
+  const cb=overlay&&overlay.querySelector('#det-check');
+  if(cb){cb.className='det-check-box'+(all?' done':'');cb.textContent=all?'✓':'';}
+  if(all&&currentDetailEx&&currentDetailEx.day&&!currentDetailEx.day.date) currentDetailEx.day.date=new Date().toISOString().slice(0,10);
+  if(all&&window.TLPRO&&TLPRO.checkPR&&currentDetailEx) setTimeout(()=>TLPRO.checkPR(currentDetailEx.ex,currentDetailEx.day),0);
+}
 function renderSetRepsTracker(ex,overlay){
   const container=overlay.querySelector('#det-set-tracker');
   if(!container)return;
@@ -599,16 +610,9 @@ function renderSetRepsTracker(ex,overlay){
       if(prevDone&&ex.setsCompleted<numSets&&settings.timerAuto){
         startTimer(ex.workout);
       }
-      // Auto complete exercise
-      if(ex.setsCompleted>=numSets){
-        ex.done=true;
-        const cb=overlay.querySelector('#det-check');
-        if(cb){cb.className='det-check-box done';cb.textContent='✓';}
-        // Auto-set today's date on the day if not set
-        if(currentDetailEx&&currentDetailEx.day&&!currentDetailEx.day.date){
-          currentDetailEx.day.date=new Date().toISOString().slice(0,10);
-        }
-      }
+      // exercise done ⇔ every set done
+      updateExDone(ex,overlay);
+      autoSave();
     });
     // Long press to delete set
     let setLpTimer=null;
@@ -619,6 +623,7 @@ function renderSetRepsTracker(ex,overlay){
         const setsIn=overlay.querySelector('#det-sets');
         if(setsIn)setsIn.value=ex.sets;
         renderSetRepsTracker(ex,overlay);
+        updateExDone(ex,overlay);
         autoSave();
         showToast('Set removed');
       }
@@ -632,6 +637,7 @@ function renderSetRepsTracker(ex,overlay){
         const setsIn=overlay.querySelector('#det-sets');
         if(setsIn)setsIn.value=ex.sets;
         renderSetRepsTracker(ex,overlay);
+        updateExDone(ex,overlay);
         autoSave();
         showToast('Set removed');
       }
@@ -1613,6 +1619,7 @@ window.addEventListener('DOMContentLoaded',()=>{
         if(id==='det-sets'){
           ex.sets=document.getElementById(id).value;
           renderSetRepsTracker(ex,detOverlay);
+          updateExDone(ex,detOverlay);
         }
         if(id==='det-weight'){
           const raw=document.getElementById(id).value.trim();

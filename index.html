@@ -451,6 +451,22 @@ body{padding-top:calc(54px + env(safe-area-inset-top))}
 #det-clip-tabs{display:flex;gap:4px}#det-clip-tabs button{min-width:26px;height:22px;border-radius:6px;border:1px solid var(--border);background:var(--s2);color:var(--text2);font:700 10px var(--fb);letter-spacing:0;padding:0 5px}#det-clip-tabs button.on{background:var(--acc-dim);color:var(--acc);border-color:var(--acc)}
 .det-note-sec{flex:1;display:flex;flex-direction:column}
 .det-note-sec .det-note-ta{flex:1;min-height:140px}
+/* calculator keypad for weights */
+#calc-pad{position:fixed;left:0;right:0;bottom:0;z-index:1200;background:var(--s1);border-top:1px solid var(--border);box-shadow:0 -10px 30px rgba(0,0,0,.5);padding:10px 10px calc(10px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+#calc-pad.open{transform:none}
+.cp-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:4px 6px 8px;min-height:40px}
+.cp-expr{font:800 26px var(--fb);color:var(--text);overflow-x:auto;white-space:nowrap}.cp-res{font:700 16px var(--fb);color:var(--acc);white-space:nowrap}
+.cp-quick{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:6px}
+.cp-keys{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#calc-pad button{-webkit-tap-highlight-color:transparent;height:48px;border-radius:12px;border:1px solid var(--border);background:var(--s2);color:var(--text);font:700 19px var(--fb);cursor:pointer}
+#calc-pad .cp-quick button{height:38px;font-size:14px;color:var(--text2)}
+#calc-pad #cp-unit{color:var(--acc);border-color:rgba(224,108,0,.4)}
+#calc-pad button.op{color:var(--acc);font-size:22px}#calc-pad button.fn{color:var(--text2)}
+#calc-pad button:active{background:var(--s3)}
+#calc-pad .cp-done{width:100%;margin-top:6px;background:var(--acc);border-color:var(--acc);color:#000;font-size:16px;font-weight:800}
+.cp-target{outline:2px solid var(--acc)!important;outline-offset:1px}
+body.calc-open #det-body{padding-bottom:360px!important}
+.set-row-weight .set-reps-lbl,#det-weight-unit{cursor:pointer;color:var(--acc)!important;text-decoration:underline dotted;text-underline-offset:3px;padding:6px 2px}
 /* 1RM test */
 #pr-modal{z-index:1000}
 .day-add-row{display:flex;gap:6px}.day-add-row .day-add-ex-btn{flex:1}

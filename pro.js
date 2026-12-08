@@ -355,5 +355,69 @@ function renderPRs(){
     <span class="pr-d">${p.date}<br>${p.prev?`<span class="pr-up">+${fmtW(p.kg-p.prev)}</span>`:'첫 기록'}${p.applied===false?' · 1RM 미반영':''}</span></div>`).join('');
 }
 const _renderStats=renderStats; window.renderStats=function(){ _renderStats(); renderPRs(); };
+// ── kg ⇄ lb: tap the unit next to a weight ──
+function toggleUnit(){
+  settings.defaultUnit=displayUnit==='kg'?'lb':'kg'; applySettings();
+  const ov=$('ex-detail-overlay');
+  if(currentDetailEx&&ov){
+    const {ex}=currentDetailEx; renderSetRepsTracker(ex,ov);
+    const w=$('det-weight'); if(w) w.value=ex.weightKg!=null?toDisplay(ex.weightKg).toFixed(1).replace(/\.0$/,''):'';
+    const u=$('det-weight-unit'); if(u) u.textContent=displayUnit;
+  }
+  renderProgram(); renderStats(); autoSave(); showToast('단위: '+displayUnit);
+}
+document.addEventListener('click',e=>{
+  if(e.target.closest('.set-row-weight .set-reps-lbl, #det-weight-unit')){ e.preventDefault(); e.stopPropagation(); toggleUnit(); }
+},true);
+
+// ── calculator keypad for weight fields (e.g. 140+2.5, 315/2.2046) ──
+document.body.insertAdjacentHTML('beforeend',`<div id="calc-pad" aria-hidden="true">
+  <div class="cp-top"><div class="cp-expr" id="cp-expr"></div><div class="cp-res" id="cp-res"></div></div>
+  <div class="cp-quick"><button data-q="-5">−5</button><button data-q="-2.5">−2.5</button><button data-q="+2.5">+2.5</button><button data-q="+5">+5</button><button data-k="unit" id="cp-unit">kg</button></div>
+  <div class="cp-keys">
+    ${['7','8','9','÷','4','5','6','×','1','2','3','−','.','0','⌫','+'].map(k=>`<button data-k="${k}"${/[÷×−+]/.test(k)?' class="op"':''}>${k}</button>`).join('')}
+    <button data-k="C" class="fn">C</button><button data-k="(" class="fn">(</button><button data-k=")" class="fn">)</button><button data-k="=" class="op">=</button>
+  </div>
+  <button class="cp-done" id="cp-done">완료</button>
+</div>`);
+let cpIn=null, cpExpr='';
+const cpEval=x=>{ const t=x.replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-'); if(!t.trim()||!/^[\d.+\-*/() ]+$/.test(t)) return null;
+  try{ const v=Function('"use strict";return ('+t+')')(); return isFinite(v)?Math.round(v*100)/100:null; }catch(e){ return null; } };
+function cpShow(){ $('cp-expr').textContent=cpExpr||'0'; const v=cpEval(cpExpr); $('cp-res').textContent=/[+\-−×÷*/]/.test(cpExpr.replace(/^-/,''))&&v!=null?'= '+v:''; $('cp-unit').textContent=displayUnit; }
+function cpOpen(inp){
+  cpIn=inp; cpExpr=(inp.value||'').trim(); inp.blur(); cpShow();
+  document.querySelectorAll('.cp-target').forEach(x=>x.classList.remove('cp-target')); inp.classList.add('cp-target');
+  $('calc-pad').classList.add('open'); document.body.classList.add('calc-open');
+  setTimeout(()=>{ const r=inp.getBoundingClientRect(), padTop=innerHeight-$('calc-pad').offsetHeight; if(r.bottom>padTop-10) (inp.closest('#ex-detail-overlay')||document.scrollingElement).scrollBy({top:r.bottom-padTop+40,behavior:'smooth'}); },60);
+}
+function cpCommit(){
+  if(!cpIn) return; const v=cpEval(cpExpr);
+  const val=cpExpr===''?'':(v!=null?String(v):cpIn.value);
+  if(cpIn.value!==val){ cpIn.value=val; cpIn.dispatchEvent(new Event('input',{bubbles:true})); cpIn.dispatchEvent(new Event('change',{bubbles:true})); autoSave(); }
+}
+function cpClose(save){ if(save) cpCommit(); if(cpIn) cpIn.classList.remove('cp-target'); cpIn=null; $('calc-pad').classList.remove('open'); document.body.classList.remove('calc-open'); }
+document.addEventListener('pointerdown',e=>{
+  const inp=e.target.closest('.set-weight-in, #det-weight');
+  if(inp){ e.preventDefault(); if(cpIn&&cpIn!==inp) cpCommit(); cpOpen(inp); return; }
+  if(cpIn&&!e.target.closest('#calc-pad')) cpClose(true);
+},true);
+document.addEventListener('focusin',e=>{ const inp=e.target.closest&&e.target.closest('.set-weight-in, #det-weight'); if(inp&&inp!==cpIn){ cpOpen(inp); } });
+$('calc-pad').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return; e.stopPropagation();
+  if(b.id==='cp-done'){ cpClose(true); return; }
+  const k=b.dataset.k, q=b.dataset.q;
+  if(q){ const v=cpEval(cpExpr)||0; cpExpr=String(Math.max(0,Math.round((v+parseFloat(q))*100)/100)); }
+  else if(k==='unit'){ cpCommit(); const inp=cpIn; toggleUnit(); setTimeout(()=>{ const n=inp&&inp.isConnected?inp:(inp&&inp.classList.contains('set-weight-in')?null:$('det-weight')); if(n){ cpIn=n; n.classList.add('cp-target'); cpExpr=n.value||''; cpShow(); } else cpClose(false); },0); return; }
+  else if(k==='C') cpExpr='';
+  else if(k==='⌫') cpExpr=cpExpr.slice(0,-1);
+  else if(k==='='){ const v=cpEval(cpExpr); if(v!=null) cpExpr=String(v); }
+  else if(/[÷×−+]/.test(k)){ if(/[÷×−+]$/.test(cpExpr)) cpExpr=cpExpr.slice(0,-1); if(cpExpr||k==='−') cpExpr+=k; }
+  else if(k==='.'){ const last=cpExpr.split(/[÷×−+()]/).pop(); if(!last.includes('.')) cpExpr+=(last===''?'0.':'.'); }
+  else cpExpr+=k;
+  if(cpIn&&!/[÷×−+(]$/.test(cpExpr)){ const v=cpEval(cpExpr); if(v!=null&&!/[÷×−+()]/.test(cpExpr.replace(/^-/,''))){ cpIn.value=String(v); cpIn.dispatchEvent(new Event('input',{bubbles:true})); } }
+  cpShow();
+});
+addEventListener('popstate',()=>{ if(cpIn) cpClose(true); });
+
 window.TLPRO={checkPR,liftOf,openCam,closeCam,openSheet,todayDay,attachClip,findClip,scrollToToday,isOpen:()=>open};   // for testing
 })();
