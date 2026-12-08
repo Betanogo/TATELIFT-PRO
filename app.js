@@ -17,16 +17,61 @@ async function supaLoad(){
   return null;
 }
 
+// ── Sync between devices ──
+// The cloud row's updated_at is its version. tl_cloud_ver = the version this device last loaded or saved;
+// tl_dirty = local edits not in the cloud yet. Another device changed the cloud when the version differs:
+// take it unless this device has unsaved edits (then those are pushed — the latest edit wins).
+let _syncBusy=false;
+function syncBlocked(){
+  if(document.getElementById('ex-detail-overlay')?.classList.contains('open')) return true;
+  if([...document.querySelectorAll('.modal-overlay')].some(m=>!m.classList.contains('hidden'))) return true;
+  const a=document.activeElement; if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return false;
+}
+function applyCloud(c){
+  try{ if(!localStorage.getItem('tl_pre_sync_backup')) localStorage.setItem('tl_pre_sync_backup',JSON.stringify({blocks,lifts,at:new Date().toISOString()})); }catch(e){}
+  if(c.blocks&&c.blocks.length)blocks=c.blocks;
+  if(c.lifts&&Object.keys(c.lifts||{}).length)lifts=c.lifts;
+  if(c.settings&&Object.keys(c.settings||{}).length)settings=Object.assign({},settings,c.settings);
+  migBlocks(); applySettings();
+  try{
+    localStorage.setItem(SAVE_KEY,JSON.stringify({blocks,title:document.getElementById('prog-title')?.value||''}));
+    localStorage.setItem(LIFT_KEY,JSON.stringify({lifts,displayUnit}));
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
+    localStorage.setItem('tl_last_saved',c.updated_at||new Date().toISOString());
+    localStorage.setItem('tl_cloud_ver',c.updated_at||''); localStorage.removeItem('tl_dirty');
+  }catch(e){}
+  undoStack.length=0;
+  renderProgram(); renderStats();
+  try{ document.getElementById('btn-undo').style.opacity='.3'; }catch(e){}
+}
+async function syncFromCloud(boot){
+  if(_syncBusy) return; if(!boot&&syncBlocked()) return;
+  _syncBusy=true;
+  try{
+    const c=await supaLoad(); if(!c) return;
+    const known=localStorage.getItem('tl_cloud_ver');
+    if(c.updated_at&&c.updated_at===known) return;                       // nothing new
+    if(!known&&c.updated_at&&c.updated_at===localStorage.getItem('tl_cloud_saved')){ localStorage.setItem('tl_cloud_ver',c.updated_at); return; }  // first run: the cloud already holds this device's data
+    if(localStorage.getItem('tl_dirty')&&known){ clearTimeout(_autoSaveTimer); await supaSave(); return; }
+    if(!boot&&syncBlocked()) return;
+    applyCloud(c);
+    showToast('다른 기기 변경 내용 동기화 ☁️');
+  }finally{ _syncBusy=false; }
+}
+
 async function supaSave(){
   try{
     const now=new Date().toISOString();
     const res=await fetch(SUPA_URL+'/rest/v1/tatelift_data?id=eq.main',{
       method:'PATCH',
       headers:{'apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},
-      body:JSON.stringify({blocks,lifts,settings,updated_at:now})
+      body:JSON.stringify({blocks,lifts,settings,updated_at:now}),
+      keepalive:true
     });
     if(res.ok){
       localStorage.setItem('tl_cloud_saved',now);
+      localStorage.setItem('tl_cloud_ver',now); localStorage.removeItem('tl_dirty');
       console.log('Cloud saved OK');
       return true;
     }
@@ -188,14 +233,16 @@ function saveAll(){
   localStorage.setItem(LIFT_KEY,JSON.stringify({lifts,displayUnit}));
   localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
   localStorage.setItem('tl_last_saved',new Date().toISOString());
+  localStorage.setItem('tl_dirty','1');
   supaSave();
 }
 
 // Auto-save: localStorage IMMEDIATELY, cloud debounced
 let _autoSaveTimer=null;
 function autoSave(){
-  // Save local timestamp 60s in the future so it ALWAYS beats cloud on next load
-  const now=new Date(Date.now()+60000).toISOString();
+  // a real local edit: save here now, push to the cloud in 2 s
+  const now=new Date().toISOString();
+  localStorage.setItem('tl_dirty','1');
   try{
     localStorage.setItem(SAVE_KEY,JSON.stringify({
       blocks,
@@ -1733,15 +1780,12 @@ window.addEventListener('DOMContentLoaded',()=>{
   if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
   // Safety net: flush save when leaving page
-  window.addEventListener('beforeunload',()=>{
-    try{
-      localStorage.setItem(SAVE_KEY,JSON.stringify({blocks,title:document.getElementById('prog-title')?.value||''}));
-      localStorage.setItem(LIFT_KEY,JSON.stringify({lifts,displayUnit}));
-      localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
-      localStorage.setItem('tl_last_saved',new Date(Date.now()+60000).toISOString());
-    }catch(e){}
-  });
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)autoSave();});
+  // Leaving the app: push only edits that haven't reached the cloud yet. Coming back: pull the other device's changes.
+  const flush=()=>{ if(localStorage.getItem('tl_dirty')){ clearTimeout(_autoSaveTimer); supaSave(); } };
+  window.addEventListener('pagehide',flush);
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden) flush(); else syncFromCloud(); });
+  window.addEventListener('focus',()=>syncFromCloud());
+  setInterval(()=>{ if(!document.hidden) syncFromCloud(); },30000);
 
   // Boot
   // 1. Load local data first (fast, synchronous)
@@ -1751,26 +1795,8 @@ window.addEventListener('DOMContentLoaded',()=>{
   renderProgram();
   renderStats();
 
-  // 2. Try cloud - only replace if cloud is STRICTLY newer
-  supaLoad().then(cloudData=>{
-    if(cloudData){
-      const localTime=new Date(localStorage.getItem('tl_last_saved')||0).getTime();
-      const cloudTime=new Date(cloudData.updated_at||0).getTime();
-      console.log('Local time:',localTime,'Cloud time:',cloudTime,'Diff:',(cloudTime-localTime)/1000,'s');
-      if(cloudTime>localTime+5000){
-        // Cloud is more than 5 seconds newer → use cloud data
-        if(cloudData.blocks&&cloudData.blocks.length)blocks=cloudData.blocks;
-        if(cloudData.lifts&&Object.keys(cloudData.lifts||{}).length)lifts=cloudData.lifts;
-        if(cloudData.settings&&Object.keys(cloudData.settings||{}).length)settings=Object.assign({},settings,cloudData.settings);
-        migBlocks();
-        applySettings();
-        renderProgram();
-        renderStats();
-        showToast('Synced from cloud ☁️');
-      } else {
-        console.log('Local is current, keeping local data');
-      }
-    }
+  // 2. Cloud
+  syncFromCloud(true).then(()=>{
     setTimeout(()=>autoBackup(),3000);
     // Loading video
     const ls=document.getElementById('loading-screen');
