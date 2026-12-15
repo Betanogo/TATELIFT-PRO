@@ -318,8 +318,9 @@ html.pro-hlock .scroll{overflow:hidden!important;touch-action:none}
     <div id="comp-sec" style="display:none"><div class="sec-h"><h3>Comp 판정</h3><span id="comp-lights"></span></div><div class="ai-box" id="comp-box"></div></div>
     <div class="sec-h"><h3>AI 분석</h3></div>
     <div class="ai-box" id="res-ai-box"><span class="muted">—</span></div>
-    <div class="sec-h"><h3>실제 체감 RPE는?</h3><span>트래커가 학습해요</span></div>
+    <div class="sec-h"><h3>실제 체감 RPE는?</h3><span>트래커와 AI가 학습해요</span></div>
     <div class="chips" id="res-chips"></div>
+    <div class="muted" id="res-learn" style="font-size:12px;margin:-4px 2px 10px"></div>
     <div id="att-sec" style="display:none"><div class="sec-h"><h3>어느 세트에 넣을까요?</h3><span id="att-day"></span></div><div class="ai-box att-box" id="att-box"></div></div>
     <div class="res-actions">
       <button class="btn-main" id="res-export">🎬 영상 저장 (MP4)</button>
@@ -1582,6 +1583,8 @@ function openResult(d){
   renderComp(d); renderPro(d); renderAttach(d);
   if(entry.aiOut) showAI(entry,entry.aiOut,true);
   else $('#res-ai-box').innerHTML=d.live&&cfg.ai&&cfg.worker?'<span class="spinner"></span><span class="muted">Claude가 세트를 분석하는 중…</span>':'<span class="muted">'+(cfg.ai&&cfg.worker?'AI 분석 결과가 없어요.':'설정에서 AI 세트 분석을 켜고 Worker URL을 넣으면 분석이 표시돼요.')+'</span>';
+  { const ck=entry.ckey||entry.lift, h=vbt.all().filter(x=>x.ck===ck&&x.t!==entry.time), f=h.filter(x=>x.felt!=null).length;
+    $('#res-learn').textContent=`${LIFTS[entry.lift]?LIFTS[entry.lift].label:''} 기록 ${h.length}세트 · 체감 RPE ${f}세트 — AI가 이 기록을 기준으로 판단해요. 체감 RPE를 누를수록 더 정확해져요.`; }
   const chips=$('#res-chips'); chips.innerHTML='';
   for(let r=6;r<=10;r+=0.5){
     const b=document.createElement('button'); b.className='chip'+(entry.you===r?' sel':''); b.textContent=r.toFixed(1);
@@ -1594,6 +1597,7 @@ function openResult(d){
       const prev=arr.findIndex(p=>p.set===entry.time); const pt={v:entry.slowMcv,rpe:r,set:entry.time};
       if(prev>=0) arr[prev]=pt; else arr.push(pt);
       calib[ck]=arr.slice(-60); store.set('calib',calib); updateCalibInfo();
+      { const rec=vbtRecord(entry); if(rec) vbt.put(rec); if(PRO) parent.postMessage({type:'tlpro-calib',calib},location.origin); }
       toast(`저장 — ${LIFTS[entry.lift].label}${entry.pause?' ⏸':''} 보정 ${calib[ck].length}개`);
     };
     chips.appendChild(b);
@@ -1627,7 +1631,7 @@ $('#res-delete').onclick=()=>{
   if(!confirm('이 세트 기록을 삭제할까요?')) return;
   setHistory=setHistory.filter(s=>s!==e&&s.time!==e.time); saveSets();
   idb.del('clip:'+e.time).catch(()=>{});
-  for(const k in calib){ calib[k]=calib[k].filter(p=>p.set!==e.time); } store.set('calib',calib);
+  for(const k in calib){ calib[k]=calib[k].filter(p=>p.set!==e.time); } store.set('calib',calib); vbt.drop(e.time); if(PRO) parent.postMessage({type:'tlpro-calib',calib},location.origin);
   toast('삭제했어요'); goHome();
 };
 
@@ -1680,6 +1684,45 @@ function captureFrame(tRel){
 function frameNear(t){let best=null,bd=1e9;frames.forEach(f=>{const d=Math.abs(f.t-t);if(d<bd){bd=d;best=f;}});return best;}
 
 // ── AI review via Cloudflare Worker ──────────────────────
+// ── Lifter history: every analysed set is remembered (speed per rep, ROM, grinds, AI read, felt RPE, AI's form
+// notes) and sent with the next analysis of the same lift, so Claude rates against this lifter's own data.
+// Inside TATELIFT PRO it is also kept in the tracker's synced data, so phone and computer learn together.
+const vbt={
+  all(){ return store.get('vbt',[]); },
+  save(a){ a.sort((x,y)=>x.t-y.t); store.set('vbt',a.slice(-400)); },
+  put(rec){ const a=this.all().filter(x=>x.t!==rec.t); a.push(rec); this.save(a); if(PRO) parent.postMessage({type:'tlpro-vbt',rec},location.origin); },
+  drop(t){ this.save(this.all().filter(x=>x.t!==t)); if(PRO) parent.postMessage({type:'tlpro-vbt-del',t},location.origin); },
+  merge(list){ if(!Array.isArray(list)||!list.length) return; const m=new Map(this.all().map(x=>[x.t,x])); list.forEach(x=>{ if(x&&x.t&&(!m.has(x.t)||(x.u||0)>(m.get(x.t).u||0))) m.set(x.t,x); }); this.save([...m.values()]); },
+};
+function vbtRecord(e){
+  if(!e||!e.lift) return null;
+  const R=(e.repsData||[]).filter(r=>r&&r.mcv!=null), o=e.aiOut||{};
+  const v=R.map(r=>+(r.paused?r.mcvMove:r.mcv).toFixed(3));
+  const notes=[o.sticking_point,...(Array.isArray(o.form_notes)?o.form_notes:[])].filter(Boolean).join(' · ').slice(0,160);
+  return {t:e.time,u:Date.now(),date:new Date(e.time).toISOString().slice(0,10),lift:e.lift,ck:e.ckey||e.lift,pause:!!e.pause,
+    kg:e.wkg?+(+e.wkg).toFixed(1):null,reps:e.reps||R.length,fail:e.fail||0,v,
+    loss:v.length>1?Math.round((1-v[v.length-1]/Math.max(...v))*100):0,
+    rom:R.length?Math.round(R.reduce((a,r)=>a+(r.rom||0),0)/R.length*100):null,
+    grinds:R.filter(r=>r.grind).map(r=>r.stickPct).filter(x=>x!=null),
+    app:e.rpe??null,ai:e.ai??(typeof o.set_rpe==='number'?o.set_rpe:null),felt:e.you??null,notes};
+}
+// backfill once from sets analysed before this existed
+if(!store.get('vbtInit',false)){ try{ const a=setHistory.map(vbtRecord).filter(Boolean); if(a.length) vbt.merge(a); }catch(x){} store.set('vbtInit',true); }
+function lifterContext(entry){
+  const ck=entry.ckey||entry.lift, kg=entry.wkg||0;
+  let h=vbt.all().filter(x=>x.ck===ck&&x.t!==entry.time&&x.v&&x.v.length);
+  // the most useful: sets near this weight, then the most recent
+  h=h.map(x=>({x,s:(x.felt!=null?2:0)+(kg&&x.kg?Math.max(0,3-Math.abs(x.kg-kg)/10):0)+(x.t/1e12)}))
+     .sort((a,b)=>b.s-a.s).slice(0,18).map(a=>a.x).sort((a,b)=>a.t-b.t);
+  const felt=h.filter(x=>x.felt!=null&&x.ai!=null), bias=felt.length?+(felt.reduce((a,x)=>a+(x.ai-x.felt),0)/felt.length).toFixed(2):null;
+  const profile={about:'LIFTER HISTORY for this lift — read before rating',
+    guidance:'Rate this set against this lifter\'s OWN history below, not population norms. felt = the lifter\'s real RPE (ground truth); ai = your earlier reads. '+
+      (bias!=null?`On sets the lifter rated, your reads were ${bias>0?'+':''}${bias} vs felt on average: correct for that. `:'')+
+      'Compare bar speed (v, m/s per rep), velocity loss and grinds with sets at similar kg. Technique and condition change difficulty: a heavier set with better positions and a clean sticking point can be easier than a lighter, sloppy one — judge speed, bar path and positions, not load alone. In the summary say briefly how this set compares with their usual at this weight.',
+    oneRmKg:(PRO&&proCtx&&proCtx.orm&&proCtx.orm[entry.lift])||null,
+    feltSlowestRepPoints:(calib[ck]||[]).slice(-12).map(p=>[p.v,p.rpe])};
+  return [profile,...h.map(x=>({date:x.date,kg:x.kg,reps:x.reps,v:x.v,lossPct:x.loss,romCm:x.rom,grindsAtPctROM:x.grinds,fail:x.fail||undefined,ai:x.ai,felt:x.felt,notes:x.notes||undefined}))];
+}
 async function runAI(d){
   const {entry,reps,fails,seg:s}=d;
   const hard=reps.length?reps.reduce((a,b)=>b.vAdj<a.vAdj?b:a):null;
@@ -1699,7 +1742,7 @@ async function runAI(d){
     joints:joints.slice(-200),
     series,
     pauseMode:!!entry.pause,
-    personalCalibration:(calib[entry.ckey||entry.lift]||[]).slice(-12).map(p=>({slowestRepRomNormalisedVelocity:p.v,reportedRpe:p.rpe})),
+    personalCalibration:lifterContext(entry),
     note:aiNote(entry),
     frames:picks.map(p=>({t:+p.f.t.toFixed(2),label:p.label,data:p.f.data})),
   };
@@ -1710,6 +1753,7 @@ async function runAI(d){
     const out=parseAI(j.text);
     entry.aiCost=chargeCredit(j.usage);
     entry.aiOut=out; saveSets();
+    if(typeof out.set_rpe==='number') entry.ai=out.set_rpe; { const rec=vbtRecord(entry); if(rec) vbt.put(rec); }
     if(curSetData&&curSetData.entry===entry&&mode==='result') showAI(entry,out);
     else if(typeof out.set_rpe==='number'){ entry.ai=out.set_rpe; saveSets(); }
   }catch(e){
@@ -1912,6 +1956,8 @@ if(PRO){
     if(e.origin!==location.origin||!e.data) return;
     if(e.data.type==='tlpro-ctx'){
       proCtx=e.data; renderProToday();
+      if(proCtx.vbt) vbt.merge(proCtx.vbt);
+      if(proCtx.calib&&typeof proCtx.calib==='object'){ for(const k in proCtx.calib){ const m=new Map((calib[k]||[]).map(p=>[p.set,p])); (proCtx.calib[k]||[]).forEach(p=>{ if(p&&!m.has(p.set)) m.set(p.set,p); }); calib[k]=[...m.values()].slice(-60); } store.set('calib',calib); try{updateCalibInfo();}catch(x){} }
       const first=Object.keys(proCtx.lifts||{})[0];
       if(first&&mode==='home'&&LIFTS[first]){ curLift=first; cfg.lift=first; saveCfg(); renderLiftChips(); updatePauseUI(); updateCompUI(); }
       if(curSetData&&mode==='result'){ renderPro(curSetData); renderAttach(curSetData); }

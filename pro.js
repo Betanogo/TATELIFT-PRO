@@ -61,10 +61,10 @@ function ensureFrame(){
 }
 function sendCtx(){
   if(!frame||!ready) return;
-  const x=ctxDay||todayDay(); const by=x?sbdOf(x.d):{}; const lifts={};
-  Object.entries(by).forEach(([k,arr])=>lifts[k]=arr.map(o=>({label:rx(o.ex),name:o.ex.workout})));
+  const x=ctxDay||todayDay(); const by=x?sbdOf(x.d):{}; const lf={};
+  Object.entries(by).forEach(([k,arr])=>lf[k]=arr.map(o=>({label:rx(o.ex),name:o.ex.workout})));
   const exs=x?x.d.exercises.filter(ex=>(ex.workout||'').trim()).map(ex=>({id:ex.id,name:ex.workout,rx:rx(ex),kg:shownKg(ex),sets:Math.max(1,parseInt(ex.sets)||1),lift:(liftOf(ex.workout)||{}).lift||null,clips:(ex.clips||[]).map(c=>({t:c.t,set:c.set||null}))})):[];
-  frame.contentWindow.postMessage({type:'tlpro-ctx',day:dayLabel(x),lifts,exs},location.origin);
+  frame.contentWindow.postMessage({type:'tlpro-ctx',day:dayLabel(x),lifts:lf,exs,orm:{SQ:lifts.current.SQ||null,BP:lifts.current.BP||null,DL:lifts.current.DL||null},vbt:lifts.vbt||[],calib:lifts.calib||null},location.origin);
 }
 const paneW=()=>window.innerWidth;
 // Both pages move together, side by side (like switching apps): the detector sits at x,
@@ -110,6 +110,10 @@ addEventListener('message',e=>{
   else if(m.type==='tlpro-dragend'){ (m.dx>paneW()*0.28||(m.vx>0.45&&m.dx>40))?closeCam():openCam(); }
   else if(m.type==='tlpro-apply'){ closeCam(); setTimeout(()=>openSheet(m),open?0:60); }
   else if(m.type==='tlpro-attach') attachClip(m);
+  // lifter history from the detector → the tracker's synced data (phone and computer learn together)
+  else if(m.type==='tlpro-vbt'&&m.rec){ const L=lifts; L.vbt=(L.vbt||[]).filter(x=>x.t!==m.rec.t); L.vbt.push(m.rec); L.vbt.sort((a,b)=>a.t-b.t); L.vbt=L.vbt.slice(-400); autoSave(); }
+  else if(m.type==='tlpro-vbt-del'){ const L=lifts; L.vbt=(L.vbt||[]).filter(x=>x.t!==m.t); autoSave(); }
+  else if(m.type==='tlpro-calib'&&m.calib){ lifts.calib=m.calib; autoSave(); }
   else if(m.type==='tlpro-detach'){ detachClip(m.time); autoSave(); renderProgram(); sendCtx(); }
 });
 // tracker-side swipe (finger moving left reveals the detector)
