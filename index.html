@@ -454,6 +454,7 @@ body{padding-top:calc(54px + env(safe-area-inset-top))}
 /* calculator keypad for weights */
 #calc-pad{position:fixed;left:0;right:0;bottom:0;z-index:1200;background:var(--s1);border-top:1px solid var(--border);box-shadow:0 -10px 30px rgba(0,0,0,.5);padding:10px 10px calc(10px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .22s cubic-bezier(.2,.8,.2,1)}
 #calc-pad.open{transform:none}
+#calc-pad.cp-int .cp-quick{display:none}
 .cp-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:4px 6px 8px;min-height:40px}
 .cp-expr{font:800 26px var(--fb);color:var(--text);overflow-x:auto;white-space:nowrap}.cp-res{font:700 16px var(--fb);color:var(--acc);white-space:nowrap}
 .cp-quick{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:6px}

@@ -379,17 +379,18 @@ document.body.insertAdjacentHTML('beforeend',`<div id="calc-pad" aria-hidden="tr
   <div class="cp-top"><div class="cp-expr" id="cp-expr"></div><div class="cp-res" id="cp-res"></div></div>
   <div class="cp-quick"><button data-q="-5">−5</button><button data-q="-2.5">−2.5</button><button data-q="+2.5">+2.5</button><button data-q="+5">+5</button><button data-k="unit" id="cp-unit">kg</button></div>
   <div class="cp-keys">
-    ${['7','8','9','÷','4','5','6','×','1','2','3','−','.','0','⌫','+'].map(k=>`<button data-k="${k}"${/[÷×−+]/.test(k)?' class="op"':''}>${k}</button>`).join('')}
+    ${['1','2','3','÷','4','5','6','×','7','8','9','−','.','0','⌫','+'].map(k=>`<button data-k="${k}"${/[÷×−+]/.test(k)?' class="op"':''}>${k}</button>`).join('')}
     <button data-k="C" class="fn">C</button><button data-k="(" class="fn">(</button><button data-k=")" class="fn">)</button><button data-k="=" class="op">=</button>
   </div>
   <button class="cp-done" id="cp-done">완료</button>
 </div>`);
 let cpIn=null, cpExpr='';
+const CP_SEL='.set-weight-in, #det-weight, .set-reps-in, #det-sets, #det-reps';
 const cpEval=x=>{ const t=x.replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-'); if(!t.trim()||!/^[\d.+\-*/() ]+$/.test(t)) return null;
   try{ const v=Function('"use strict";return ('+t+')')(); return isFinite(v)?Math.round(v*100)/100:null; }catch(e){ return null; } };
 function cpShow(){ $('cp-expr').textContent=cpExpr||'0'; const v=cpEval(cpExpr); $('cp-res').textContent=/[+\-−×÷*/]/.test(cpExpr.replace(/^-/,''))&&v!=null?'= '+v:''; $('cp-unit').textContent=displayUnit; }
 function cpOpen(inp){
-  cpIn=inp; cpExpr=(inp.value||'').trim(); inp.blur(); cpShow();
+  cpIn=inp; cpExpr=(inp.value||'').trim(); inp.blur(); $('calc-pad').classList.toggle('cp-int',!inp.matches('.set-weight-in, #det-weight')); cpShow();
   document.querySelectorAll('.cp-target').forEach(x=>x.classList.remove('cp-target')); inp.classList.add('cp-target');
   $('calc-pad').classList.add('open'); document.body.classList.add('calc-open');
   setTimeout(()=>{ const r=inp.getBoundingClientRect(), padTop=innerHeight-$('calc-pad').offsetHeight; if(r.bottom>padTop-10) (inp.closest('#ex-detail-overlay')||document.scrollingElement).scrollBy({top:r.bottom-padTop+40,behavior:'smooth'}); },60);
@@ -401,11 +402,11 @@ function cpCommit(){
 }
 function cpClose(save){ if(save) cpCommit(); if(cpIn) cpIn.classList.remove('cp-target'); cpIn=null; $('calc-pad').classList.remove('open'); document.body.classList.remove('calc-open'); }
 document.addEventListener('pointerdown',e=>{
-  const inp=e.target.closest('.set-weight-in, #det-weight');
+  const inp=e.target.closest(CP_SEL);
   if(inp){ e.preventDefault(); if(cpIn&&cpIn!==inp) cpCommit(); cpOpen(inp); return; }
   if(cpIn&&!e.target.closest('#calc-pad')) cpClose(true);
 },true);
-document.addEventListener('focusin',e=>{ const inp=e.target.closest&&e.target.closest('.set-weight-in, #det-weight'); if(inp&&inp!==cpIn){ cpOpen(inp); } });
+document.addEventListener('focusin',e=>{ const inp=e.target.closest&&e.target.closest(CP_SEL); if(inp&&inp!==cpIn){ cpOpen(inp); } });
 $('calc-pad').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return; e.stopPropagation();
   if(b.id==='cp-done'){ cpClose(true); return; }
