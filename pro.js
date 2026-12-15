@@ -128,7 +128,7 @@ function blocked(t){
 { let g=null;
   document.addEventListener('touchstart',e=>{ if(e.touches.length!==1||blocked(e.target)){ g=null; return; } const t=e.touches[0]; g={x:t.clientX,y:t.clientY,t:performance.now(),drag:false,dead:false}; ensureFrame(); },{passive:true});
   document.addEventListener('touchmove',e=>{
-    if(!g||g.dead) return; const t=e.touches[0], dx=t.clientX-g.x, dy=t.clientY-g.y;
+    if(!g||g.dead||window.__tlDrag) return; const t=e.touches[0], dx=t.clientX-g.x, dy=t.clientY-g.y;
     if(!g.drag){   // decide the direction on the first few pixels and hold the page still from then on
       const ax=Math.abs(dx), ay=Math.abs(dy); if(ax<4&&ay<4) return;
       if(ay>=ax||dx>0){ g.dead=true; return; }
@@ -418,6 +418,120 @@ $('calc-pad').addEventListener('click',e=>{
   cpShow();
 });
 addEventListener('popstate',()=>{ if(cpIn) cpClose(true); });
+
+// ── Long press + drag to reorder: exercises, days, weeks, blocks ──
+// Hold an item ~0.45 s (it lifts), then drag; drop between others — also into another day / week / block.
+// Lifting and letting go without moving opens the item's old long-press menu.
+const DRAG_KINDS=[
+  {k:'ex', handle:'.ex-summary-row', item:'.ex-summary-row', box:'.day-ex-list', id:'exid'},
+  {k:'day',handle:'.day-header',     item:'.day-card',       box:'.wk-days',     id:'did'},
+  {k:'wk', handle:'.wk-header',      item:'.wk-card',        box:null,           id:'wid'},
+  {k:'blk',handle:'.blk-header',     item:'.blk-card',       box:'#blocks-container', id:'bid'},
+];
+function findDay(id){ for(const b of blocks) for(const w of b.weeks) for(const d of w.days) if(d.id===id) return {b,w,d}; return null; }
+function findWeek(id){ for(const b of blocks) for(const w of b.weeks) if(w.id===id) return {b,w}; return null; }
+{
+  let lp=null, drag=null;
+  const NO=/^(INPUT|TEXTAREA|SELECT|BUTTON)$/;
+  const pt=e=>e.touches?e.touches[0]:e;
+  function boxesOf(kind){
+    if(kind.k==='wk') return [...document.querySelectorAll('.blk-card')].map(b=>b.querySelector('.wk-card')?.parentElement||null).filter(Boolean);
+    return [...document.querySelectorAll(kind.box)];
+  }
+  function start(e){
+    if(window.__tlDrag||(e.touches&&e.touches.length>1)) return;
+    if(document.body.classList.contains('pro-cam-open')||document.body.classList.contains('drawer-open')) return;
+    if(!$('page-program')?.classList.contains('active')) return;
+    const t=e.target; if(NO.test(t.tagName)||t.closest('button,input,select,.check-box,.wk-drag,.pb')) return;
+    let kind=null, h=null;
+    for(const k of DRAG_KINDS){ h=t.closest(k.handle); if(h){ kind=k; break; } }
+    if(!kind) return;
+    const item=h.closest(kind.item); if(!item||!item.dataset[kind.id]) return;
+    const p=pt(e); lp={kind,item,h,x:p.clientX,y:p.clientY,mouse:!e.touches,timer:setTimeout(()=>lift(),450)};
+  }
+  function lift(){
+    const {kind,item,h}=lp;
+    // stop the app's own long-press timers on this element
+    ['touchmove','mouseleave','mouseup'].forEach(ev=>{ try{ h.dispatchEvent(new Event(ev)); item.dispatchEvent(new Event(ev)); }catch(x){} });
+    const r=item.getBoundingClientRect();
+    const ghost=item.cloneNode(true); ghost.classList.add('drag-ghost');
+    Object.assign(ghost.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:Math.min(r.height,kind.k==='ex'?r.height:140)+'px',overflow:'hidden',zIndex:1500,pointerEvents:'none'});
+    const ph=document.createElement('div'); ph.className='drag-ph'; ph.style.height=Math.min(r.height,kind.k==='ex'?r.height:90)+'px';
+    item.parentElement.insertBefore(ph,item); item.style.display='none';
+    document.body.appendChild(ghost); document.body.classList.add('dragging');
+    try{ navigator.vibrate&&navigator.vibrate(18); }catch(x){}
+    drag={...lp,ghost,ph,dy:lp.y-r.top,moved:false,lastY:lp.y}; lp=null; window.__tlDrag=true;
+    scrollLoop();
+  }
+  function move(e){
+    if(!e.isTrusted) return;
+    if(lp){ const p=pt(e); if(Math.hypot(p.clientX-lp.x,p.clientY-lp.y)>9){ clearTimeout(lp.timer); lp=null; } return; }
+    if(!drag) return;
+    e.preventDefault();
+    const p=pt(e); drag.lastY=p.clientY; drag.lastX=p.clientX;
+    if(Math.hypot(p.clientX-drag.x,p.clientY-drag.y)>6) drag.moved=true;
+    drag.ghost.style.top=(p.clientY-drag.dy)+'px';
+    place(p.clientX,p.clientY);
+  }
+  function place(x,y){
+    const {kind,ph,item}=drag;
+    let best=null,bd=1e9;
+    for(const box of boxesOf(kind)){
+      const r=box.getBoundingClientRect(); if(r.height===0) continue;
+      const d=y<r.top?r.top-y:y>r.bottom?y-r.bottom:0;
+      if(d<bd){ bd=d; best=box; }
+    }
+    if(!best||bd>80) return;
+    const kids=[...best.children].filter(c=>c.matches(kind.item)&&c!==item&&c.style.display!=='none');
+    let before=null; for(const c of kids){ const r=c.getBoundingClientRect(); if(y<r.top+r.height/2){ before=c; break; } }
+    if(!before&&kind.k==='ex'){ before=best.querySelector('.day-add-row'); }
+    if(before){ if(ph.nextSibling!==before||ph.parentElement!==best) best.insertBefore(ph,before); }
+    else if(ph.parentElement!==best||ph.nextSibling) best.appendChild(ph);
+  }
+  function scrollLoop(){
+    if(!drag) return;
+    const y=drag.lastY, H=innerHeight, top=($('nav')?.offsetHeight||54)+30;
+    const v=y<top?-(top-y)/3:y>H-70?(y-(H-70))/3:0;
+    if(v){ scrollBy(0,Math.max(-22,Math.min(22,v))); if(drag.lastX!=null) place(drag.lastX,y); }
+    requestAnimationFrame(scrollLoop);
+  }
+  function end(e){
+    if(e&&!e.isTrusted) return;
+    if(lp){ clearTimeout(lp.timer); lp=null; return; }
+    if(!drag) return;
+    const d=drag; drag=null; window.__tlDrag=false;
+    d.ghost.remove(); document.body.classList.remove('dragging');
+    const swallow=ev=>{ ev.stopPropagation(); ev.preventDefault(); }; addEventListener('click',swallow,true); setTimeout(()=>removeEventListener('click',swallow,true),350);
+    const box=d.ph.parentElement, next=[...box.children].slice([...box.children].indexOf(d.ph)+1).find(c=>c.matches(d.kind.item)&&c!==d.item);
+    const nextId=next?next.dataset[d.kind.id]:null, id=d.item.dataset[d.kind.id];
+    d.ph.remove(); d.item.style.display='';
+    if(!d.moved){   // held but not moved: the old long-press menu
+      if(d.kind.k==='ex'){ const f=findDay(d.item.closest('.day-card')?.dataset.did); const ex=f&&f.d.exercises.find(x=>x.id===id); if(ex) openExContextMenu(ex,f.d,d.item); }
+      return;
+    }
+    pushUndo();
+    const ins=(arr,obj)=>{ const i=nextId?arr.findIndex(o=>o.id===nextId):-1; i<0?arr.push(obj):arr.splice(i,0,obj); };
+    if(d.kind.k==='ex'){
+      const src=findDay(d.item.closest('.day-card')?.dataset.did), dst=findDay(box.closest('.day-card')?.dataset.did); if(!src||!dst) return renderProgram();
+      const i=src.d.exercises.findIndex(x=>x.id===id); if(i<0) return renderProgram(); const [ex]=src.d.exercises.splice(i,1); ins(dst.d.exercises,ex);
+    } else if(d.kind.k==='day'){
+      const src=findDay(id), dst=findWeek(box.closest('.wk-card')?.dataset.wid); if(!src||!dst) return renderProgram();
+      src.w.days.splice(src.w.days.indexOf(src.d),1); ins(dst.w.days,src.d);
+    } else if(d.kind.k==='wk'){
+      const src=findWeek(id), dstB=blocks.find(b=>b.id===box.closest('.blk-card')?.dataset.bid); if(!src||!dstB) return renderProgram();
+      src.b.weeks.splice(src.b.weeks.indexOf(src.w),1); ins(dstB.weeks,src.w); renumberWeeks(src.b); if(dstB!==src.b) renumberWeeks(dstB);
+    } else {
+      const i=blocks.findIndex(b=>b.id===id); if(i<0) return renderProgram(); const [b]=blocks.splice(i,1); ins(blocks,b);
+    }
+    renderProgram(); autoSave(); showToast('순서 변경 ✓');
+  }
+  document.addEventListener('touchstart',start,{passive:true,capture:true});
+  document.addEventListener('mousedown',e=>{ if(e.button===0) start(e); },true);
+  document.addEventListener('touchmove',move,{passive:false,capture:true});
+  document.addEventListener('mousemove',move,true);
+  ['touchend','touchcancel','mouseup'].forEach(ev=>document.addEventListener(ev,end,true));
+  document.addEventListener('contextmenu',e=>{ if(window.__tlDrag||lp) e.preventDefault(); },true);
+}
 
 window.TLPRO={checkPR,liftOf,openCam,closeCam,openSheet,todayDay,attachClip,findClip,scrollToToday,isOpen:()=>open};   // for testing
 })();

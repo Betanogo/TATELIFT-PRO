@@ -870,7 +870,7 @@ function renderDay(day,block,week,di,curId){
     }
     exToShow.forEach(ex=>{
       const row=document.createElement('div');
-      row.className='ex-summary-row'+(ex.done?' ex-summary-done':'');
+      row.className='ex-summary-row'+(ex.done?' ex-summary-done':'');row.dataset.exid=ex.id;
       const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
       const wStr=kg?fmt(kg):'—';
       const setsStr=ex.sets?(ex.setsCompleted||0)+'/'+ex.sets+' sets':'';
@@ -988,6 +988,15 @@ function openDayMenu(day,block,week,btn){
       week.days=week.days.filter(d=>d.id!==day.id);
       renderProgram();renderLog();
       showToast('Day archived to Log');autoSave();
+    }},
+    {label:'⧉ Duplicate day',action:()=>{
+      pushUndo();
+      const cp=JSON.parse(JSON.stringify(day));
+      cp.id=uid(); cp.done=false; cp.archived=false; cp.date=''; delete cp.proE1rm;
+      cp.exercises.forEach(e=>{ e.id=uid(); e.done=false; e.setsCompleted=0; e.setReps=(e.setReps||[]).map(s=>({reps:'',done:false,weightKg:s.weightKg??null})); delete e.clips; delete e.prChecked; delete e.prResult; });
+      week.days.splice(week.days.indexOf(day)+1,0,cp);
+      renderProgram();autoSave();
+      showToast('Day duplicated — 길게 눌러 끌어서 옮기세요');
     }},
     {label:'Move to Week →',action:()=>{
       openDayMoveMenu(day,week,block,btn,weekTargets);
