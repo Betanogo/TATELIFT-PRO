@@ -133,6 +133,8 @@ const uid=()=>'i'+(++_id);
 const toDisplay=kg=>displayUnit==='kg'?kg:kg*KG2LB;
 const toKg=v=>displayUnit==='kg'?v:v/KG2LB;
 const fmt=kg=>kg==null||isNaN(kg)?'—':Math.round(toDisplay(kg))+' '+displayUnit;
+// Each exercise can keep its own unit (ex.unit); otherwise the app default is used.
+const exUnit=ex=>(ex&&ex.unit)||(typeof settings!=='undefined'&&settings.defaultUnit)||'kg';
 const parseAsKg=v=>{const n=parseFloat(v);return isNaN(n)?null:toKg(n);};
 
 function rpeFactor(rpe,reps){
@@ -225,6 +227,7 @@ function applySettings(){
   document.querySelectorAll('.seg-btn[data-unit]').forEach(b=>b.classList.toggle('active',b.dataset.unit===displayUnit));
   document.querySelectorAll('[data-sunit]').forEach(b=>b.classList.toggle('active',b.dataset.sunit===displayUnit));
   const bwul=document.getElementById('bw-ul');if(bwul)bwul.textContent=displayUnit;
+  if(currentDetailEx) displayUnit=exUnit(currentDetailEx.ex);
 }
 
 // ── Persistence ───────────────────────────────
@@ -461,6 +464,7 @@ function openExContextMenu(ex,day,rowEl){
 
 function openExDetail(ex,day){
   currentDetailEx={ex,day};
+  displayUnit=exUnit(ex);
   const overlay=document.getElementById('ex-detail-overlay');
   if(!overlay)return;
 
@@ -519,6 +523,7 @@ function closeExDetail(){
     ex.weightKg=isNaN(wVal)?null:toKg(wVal);
     currentDetailEx=null;
   }
+  displayUnit=settings.defaultUnit||'kg';
   renderProgram();
 }
 
@@ -872,6 +877,7 @@ function renderDay(day,block,week,di,curId){
       const row=document.createElement('div');
       row.className='ex-summary-row'+(ex.done?' ex-summary-done':'');row.dataset.exid=ex.id;
       const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+      const _du=displayUnit; displayUnit=exUnit(ex);
       const wStr=kg?fmt(kg):'—';
       const setsStr=ex.sets?(ex.setsCompleted||0)+'/'+ex.sets+' sets':'';
       row.innerHTML='<div class="ex-sum-left">'
@@ -885,6 +891,7 @@ function renderDay(day,block,week,di,curId){
           +'</div>'
           +'<span class="ex-sum-arrow">›</span>'
         +'</div>';
+      displayUnit=_du;
       // Long press → context menu, short click → open detail
       let exLpTimer=null;
       let exLpFired=false;

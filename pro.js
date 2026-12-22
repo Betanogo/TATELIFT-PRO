@@ -360,37 +360,67 @@ function renderPRs(){
 }
 const _renderStats=renderStats; window.renderStats=function(){ _renderStats(); renderPRs(); };
 // ── kg ⇄ lb: tap the unit next to a weight ──
+// Inside an exercise: only that exercise switches (saved as ex.unit), so the week list can mix kg and lb.
+function refreshDetailUnit(){
+  const ov=$('ex-detail-overlay'); if(!currentDetailEx||!ov) return;
+  const {ex}=currentDetailEx; displayUnit=exUnit(ex); renderSetRepsTracker(ex,ov);
+  const w=$('det-weight'); if(w) w.value=ex.weightKg!=null?toDisplay(ex.weightKg).toFixed(1).replace(/\.0$/,''):'';
+  const u=$('det-weight-unit'); if(u) u.textContent=displayUnit;
+  const wc=$('det-weight-calc'); if(wc){ const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+    wc.textContent=kg?(ex.weightKg!=null?'Set weight: ':'Calculated: ')+fmt(kg)+' ('+(displayUnit==='kg'?Math.round(kg*KG2LB)+' lb':Math.round(kg/KG2LB)+' kg')+')':''; }
+}
 function toggleUnit(){
-  settings.defaultUnit=displayUnit==='kg'?'lb':'kg'; applySettings();
-  const ov=$('ex-detail-overlay');
-  if(currentDetailEx&&ov){
-    const {ex}=currentDetailEx; renderSetRepsTracker(ex,ov);
-    const w=$('det-weight'); if(w) w.value=ex.weightKg!=null?toDisplay(ex.weightKg).toFixed(1).replace(/\.0$/,''):'';
-    const u=$('det-weight-unit'); if(u) u.textContent=displayUnit;
+  if(currentDetailEx){
+    const {ex}=currentDetailEx; const w=$('det-weight');
+    if(w){ const v=parseFloat(w.value); if(!isNaN(v)&&ex.weightKg!=null) ex.weightKg=toKg(v); }
+    ex.unit=exUnit(ex)==='kg'?'lb':'kg'; refreshDetailUnit();
+    renderProgram(); displayUnit=exUnit(ex); autoSave(); showToast('이 운동만 '+ex.unit+' 로 표시');
+    return;
   }
-  renderProgram(); renderStats(); autoSave(); showToast('단위: '+displayUnit);
+  settings.defaultUnit=displayUnit==='kg'?'lb':'kg'; applySettings();
+  renderProgram(); renderStats(); autoSave(); showToast('기본 단위: '+displayUnit);
 }
 document.addEventListener('click',e=>{
   if(e.target.closest('.set-row-weight .set-reps-lbl, #det-weight-unit')){ e.preventDefault(); e.stopPropagation(); toggleUnit(); }
 },true);
 
-// ── calculator keypad for weight fields (e.g. 140+2.5, 315/2.2046) ──
+// ── Keypad: page 1 basic calculator, swipe → page 2 plate calculator ──
+const PL_KG=[25,20,15,10,5,2.5,1.25,0.5,0.25], PL_LB=[100,55,45,35,25,10,5,2.5,1.25];
+const PL_COL={25:'#d32f2f',20:'#1565c0',15:'#f9a825',10:'#2e7d32',5:'#eeeeee',2.5:'#212121',1.25:'#9e9e9e',0.5:'#bdbdbd',0.25:'#cfcfcf'};
+const BARS=[ // [name, kg, lb]
+  ['바벨',20,45],['여성 바',15,35],['헥스바',25,55],['세이프티 스쿼트바',30,65],['캠버드 바',30,65],['스위스 바',20,45],['EZ 바',10,25],['테크닉 바',7,15],['바 없음',0,0]];
 document.body.insertAdjacentHTML('beforeend',`<div id="calc-pad" aria-hidden="true">
-  <div class="cp-top"><div class="cp-expr" id="cp-expr"></div><div class="cp-res" id="cp-res"></div></div>
-  <div class="cp-quick"><button data-q="-5">−5</button><button data-q="-2.5">−2.5</button><button data-q="+2.5">+2.5</button><button data-q="+5">+5</button><button data-k="unit" id="cp-unit">kg</button></div>
-  <div class="cp-keys">
-    ${['1','2','3','÷','4','5','6','×','7','8','9','−','.','0','⌫','+'].map(k=>`<button data-k="${k}"${/[÷×−+]/.test(k)?' class="op"':''}>${k}</button>`).join('')}
-    <button data-k="C" class="fn">C</button><button data-k="(" class="fn">(</button><button data-k=")" class="fn">)</button><button data-k="=" class="op">=</button>
-  </div>
+  <div class="cp-tabs"><button data-pg="0" class="on">계산기</button><button data-pg="1">플레이트</button></div>
+  <div class="cp-top"><div class="cp-expr" id="cp-expr"></div><div class="cp-res" id="cp-res"></div><button data-k="unit" id="cp-unit">kg</button></div>
+  <div class="cp-pages" id="cp-pages"><div class="cp-track" id="cp-track">
+    <div class="cp-page"><div class="cp-keys">
+      ${['1','2','3','÷','4','5','6','×','7','8','9','−','.','0','⌫','+'].map(k=>`<button data-k="${k}"${/[÷×−+]/.test(k)?' class="op"':k==='⌫'?' class="fn"':''}>${k}</button>`).join('')}
+      <button data-k="C" class="fn cp-w2">C</button><button data-k="=" class="op cp-w2">=</button>
+    </div></div>
+    <div class="cp-page" id="cp-plate">
+      <div class="pl-bars" id="pl-bars"></div>
+      <div class="pl-row"><span class="pl-lbl">바 무게</span><button class="pl-sm" data-bw="-1">−</button><span class="pl-bw" id="pl-bw"></span><button class="pl-sm" data-bw="1">+</button>
+        <label class="pl-col"><input type="checkbox" id="pl-collar"> 칼라 2.5kg×2</label></div>
+      <div class="pl-lbl">KG 플레이트 <small>(누를 때마다 양쪽 한 장씩)</small></div>
+      <div class="pl-plates">${PL_KG.map(w=>`<button class="pl-p" data-pu="kg" data-pw="${w}" style="--pc:${PL_COL[w]}">${w}</button>`).join('')}</div>
+      <div class="pl-lbl">LB 플레이트</div>
+      <div class="pl-plates">${PL_LB.map(w=>`<button class="pl-p lb" data-pu="lb" data-pw="${w}">${w}</button>`).join('')}</div>
+      <div class="pl-bar"><div class="pl-viz" id="pl-viz"></div><button class="pl-sm" id="pl-undo">↶</button><button class="pl-sm" id="pl-clr">비우기</button></div>
+    </div>
+  </div></div>
   <button class="cp-done" id="cp-done">완료</button>
 </div>`);
-let cpIn=null, cpExpr='';
+let cpIn=null, cpExpr='', cpPg=0;
 const CP_SEL='.set-weight-in, #det-weight, .set-reps-in, #det-sets, #det-reps';
+const cpIsW=()=>cpIn&&cpIn.matches('.set-weight-in, #det-weight');
 const cpEval=x=>{ const t=x.replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-'); if(!t.trim()||!/^[\d.+\-*/() ]+$/.test(t)) return null;
   try{ const v=Function('"use strict";return ('+t+')')(); return isFinite(v)?Math.round(v*100)/100:null; }catch(e){ return null; } };
 function cpShow(){ $('cp-expr').textContent=cpExpr||'0'; const v=cpEval(cpExpr); $('cp-res').textContent=/[+\-−×÷*/]/.test(cpExpr.replace(/^-/,''))&&v!=null?'= '+v:''; $('cp-unit').textContent=displayUnit; }
+function cpPage(n){ cpPg=cpIsW()?n:0; $('cp-track').style.transform=`translateX(${-cpPg*100}%)`;
+  document.querySelectorAll('#calc-pad .cp-tabs button').forEach(b=>b.classList.toggle('on',+b.dataset.pg===cpPg));
+  if(cpPg===1) plOpen(); else cpShow(); }
 function cpOpen(inp){
-  cpIn=inp; cpExpr=(inp.value||'').trim(); inp.blur(); $('calc-pad').classList.toggle('cp-int',!inp.matches('.set-weight-in, #det-weight')); cpShow();
+  cpIn=inp; cpExpr=(inp.value||'').trim(); inp.blur(); $('calc-pad').classList.toggle('cp-int',!cpIsW()); cpPage(0); cpShow();
   document.querySelectorAll('.cp-target').forEach(x=>x.classList.remove('cp-target')); inp.classList.add('cp-target');
   $('calc-pad').classList.add('open'); document.body.classList.add('calc-open');
   setTimeout(()=>{ const r=inp.getBoundingClientRect(), padTop=innerHeight-$('calc-pad').offsetHeight; if(r.bottom>padTop-10) (inp.closest('#ex-detail-overlay')||document.scrollingElement).scrollBy({top:r.bottom-padTop+40,behavior:'smooth'}); },60);
@@ -400,6 +430,7 @@ function cpCommit(){
   const val=cpExpr===''?'':(v!=null?String(v):cpIn.value);
   if(cpIn.value!==val){ cpIn.value=val; cpIn.dispatchEvent(new Event('input',{bubbles:true})); cpIn.dispatchEvent(new Event('change',{bubbles:true})); autoSave(); }
 }
+function cpLive(){ if(cpIn&&!/[÷×−+(]$/.test(cpExpr)){ const v=cpEval(cpExpr); if(v!=null&&!/[÷×−+()]/.test(cpExpr.replace(/^-/,''))){ cpIn.value=String(v); cpIn.dispatchEvent(new Event('input',{bubbles:true})); } } }
 function cpClose(save){ if(save) cpCommit(); if(cpIn) cpIn.classList.remove('cp-target'); cpIn=null; $('calc-pad').classList.remove('open'); document.body.classList.remove('calc-open'); }
 document.addEventListener('pointerdown',e=>{
   const inp=e.target.closest(CP_SEL);
@@ -407,20 +438,66 @@ document.addEventListener('pointerdown',e=>{
   if(cpIn&&!e.target.closest('#calc-pad')) cpClose(true);
 },true);
 document.addEventListener('focusin',e=>{ const inp=e.target.closest&&e.target.closest(CP_SEL); if(inp&&inp!==cpIn){ cpOpen(inp); } });
+
+// plate calculator state — plates are pairs (one each side); bar weight is kept in its own unit
+const PL_KEY='tlpro_plate';
+let pl={bar:0, bu:'kg', bw:20, collar:false, plates:[]};
+try{ const o=JSON.parse(localStorage.getItem(PL_KEY)||'{}'); if(o.barIdx!=null) pl.bar=o.barIdx; if(o.collar) pl.collar=true; }catch(e){}
+const r2=x=>Math.round(x*100)/100, toU=(w,from,to)=>from===to?w:(to==='kg'?w/KG2LB:w*KG2LB);
+function plTotal(u){ let t=toU(pl.bw,pl.bu,u)+(pl.collar?toU(5,'kg',u):0); pl.plates.forEach(p=>t+=2*toU(p.w,p.u,u)); return t; }
+function plFmt(v,u){ return u==='kg'?String(r2(v)):String(Math.round(v*10)/10); }
+function plSave(){ try{ localStorage.setItem(PL_KEY,JSON.stringify({barIdx:pl.bar,collar:pl.collar})); }catch(e){} }
+function plSetBar(i){ pl.bar=i; pl.bu=displayUnit; pl.bw=BARS[i][displayUnit==='kg'?1:2]; plSave(); }
+function plOpen(){
+  // start from the field's unit; if the field already has a weight, show how to load it
+  plSetBar(pl.bar); pl.plates=[]; $('pl-collar').checked=pl.collar;
+  const cur=cpEval(cpExpr); let rest=cur!=null?(cur-plTotal(displayUnit))/2:0;
+  const set=displayUnit==='kg'?PL_KG:PL_LB.slice(1); // greedy fill (skip 100 lb plates by default)
+  if(rest>0) for(const w of set){ while(rest>=w-1e-6&&pl.plates.length<16){ pl.plates.push({w,u:displayUnit}); rest-=w; } }
+  plRender(false);
+}
+function plRender(write=true){
+  $('pl-bars').innerHTML=BARS.map((b,i)=>`<button class="pl-chip${i===pl.bar?' on':''}" data-bar="${i}">${b[0]} <b>${displayUnit==='kg'?b[1]+'kg':b[2]+'lb'}</b></button>`).join('');
+  $('pl-bw').textContent=plFmt(pl.bw,pl.bu)+' '+pl.bu;
+  $('pl-viz').innerHTML=pl.plates.length?pl.plates.map((p,i)=>`<span class="pl-v${p.u==='lb'?' lb':''}" data-i="${i}" style="--pc:${p.u==='kg'?PL_COL[p.w]:'#555'};--h:${Math.round(18+Math.min(26,(p.u==='kg'?p.w:p.w/KG2LB)))}px">${p.w}</span>`).join(''):'<span class="pl-empty">플레이트를 눌러서 끼우세요 (한 쪽 기준)</span>';
+  const t=plTotal(displayUnit), alt=displayUnit==='kg'?'lb':'kg';
+  $('cp-res').textContent='≈ '+plFmt(plTotal(alt),alt)+' '+alt;
+  if(write){ cpExpr=plFmt(t,displayUnit); $('cp-expr').textContent=cpExpr; cpLive(); }
+}
+$('cp-plate').addEventListener('click',e=>{
+  const b=e.target.closest('button,.pl-v,input'); if(!b) return; e.stopPropagation();
+  if(b.id==='pl-collar'){ pl.collar=b.checked; plSave(); }
+  else if(b.dataset.bar!=null){ plSetBar(+b.dataset.bar); }
+  else if(b.dataset.bw){ const st=pl.bu==='kg'?2.5:5; pl.bw=Math.max(0,r2(pl.bw+st*(+b.dataset.bw))); }
+  else if(b.dataset.pw){ if(pl.plates.length>=20) return; pl.plates.push({w:+b.dataset.pw,u:b.dataset.pu}); if(navigator.vibrate) navigator.vibrate(8); }
+  else if(b.classList.contains('pl-v')){ pl.plates.splice(+b.dataset.i,1); }
+  else if(b.id==='pl-undo'){ pl.plates.pop(); }
+  else if(b.id==='pl-clr'){ pl.plates=[]; }
+  else return;
+  plRender();
+});
+// swipe between the two pages
+(()=>{ let sx=null, sy=0; const el=$('cp-pages');
+  el.addEventListener('touchstart',e=>{ if(!cpIsW()) return; sx=e.touches[0].clientX; sy=e.touches[0].clientY; },{passive:true});
+  el.addEventListener('touchend',e=>{ if(sx==null) return; const dx=e.changedTouches[0].clientX-sx, dy=e.changedTouches[0].clientY-sy; sx=null;
+    if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.3) cpPage(dx<0?1:0); },{passive:true});
+})();
 $('calc-pad').addEventListener('click',e=>{
-  const b=e.target.closest('button'); if(!b) return; e.stopPropagation();
+  const b=e.target.closest('button'); if(!b||b.closest('#cp-plate')) return; e.stopPropagation();
   if(b.id==='cp-done'){ cpClose(true); return; }
-  const k=b.dataset.k, q=b.dataset.q;
-  if(q){ const v=cpEval(cpExpr)||0; cpExpr=String(Math.max(0,Math.round((v+parseFloat(q))*100)/100)); }
-  else if(k==='unit'){ cpCommit(); const inp=cpIn; toggleUnit(); setTimeout(()=>{ const n=inp&&inp.isConnected?inp:(inp&&inp.classList.contains('set-weight-in')?null:$('det-weight')); if(n){ cpIn=n; n.classList.add('cp-target'); cpExpr=n.value||''; cpShow(); } else cpClose(false); },0); return; }
+  if(b.dataset.pg!=null){ cpPage(+b.dataset.pg); return; }
+  const k=b.dataset.k;
+  if(k==='unit'){ cpCommit(); const inp=cpIn, list=[...document.querySelectorAll('#det-set-tracker .set-weight-in')], idx=list.indexOf(inp);
+    toggleUnit(); setTimeout(()=>{ let n=inp&&inp.isConnected?inp:null;
+      if(!n&&idx>=0) n=document.querySelectorAll('#det-set-tracker .set-weight-in')[idx]; if(!n&&inp&&inp.id==='det-weight') n=$('det-weight');
+      if(n){ cpIn=n; n.classList.add('cp-target'); cpExpr=n.value||''; cpShow(); if(cpPg===1) plOpen(); } else cpClose(false); },0); return; }
   else if(k==='C') cpExpr='';
   else if(k==='⌫') cpExpr=cpExpr.slice(0,-1);
   else if(k==='='){ const v=cpEval(cpExpr); if(v!=null) cpExpr=String(v); }
   else if(/[÷×−+]/.test(k)){ if(/[÷×−+]$/.test(cpExpr)) cpExpr=cpExpr.slice(0,-1); if(cpExpr||k==='−') cpExpr+=k; }
   else if(k==='.'){ const last=cpExpr.split(/[÷×−+()]/).pop(); if(!last.includes('.')) cpExpr+=(last===''?'0.':'.'); }
   else cpExpr+=k;
-  if(cpIn&&!/[÷×−+(]$/.test(cpExpr)){ const v=cpEval(cpExpr); if(v!=null&&!/[÷×−+()]/.test(cpExpr.replace(/^-/,''))){ cpIn.value=String(v); cpIn.dispatchEvent(new Event('input',{bubbles:true})); } }
-  cpShow();
+  cpLive(); cpShow();
 });
 addEventListener('popstate',()=>{ if(cpIn) cpClose(true); });
 
