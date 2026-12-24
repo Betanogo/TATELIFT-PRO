@@ -176,6 +176,24 @@ function calcWeight(ormKg,rpe,reps,tempo,workout){
   const tf=(tempo&&tempo.length>0)?tempoFactor(tempo,workout):1;
   return Math.round(ormKg*f*tf/2.5)*2.5;
 }
+// Exercise-level weight: typed weight, else RPE-calculated — unless the user cleared it on purpose (ex.wClr).
+function exDefKg(ex){ if(ex.weightKg!=null) return ex.weightKg; if(ex.wClr) return null; return calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout); }
+// Last time this exercise was done (same name, earlier in the program) → per-set weight/reps, shown grey.
+function prevPerf(ex){
+  const key=(ex.workout||'').trim().toLowerCase(); if(!key) return null;
+  let best=null, fallback=null;
+  for(const b of blocks) for(const w of b.weeks) for(const d of w.days) for(const e of d.exercises){
+    if(e===ex) return best||fallback;
+    if((e.workout||'').trim().toLowerCase()!==key) continue;
+    const n=parseInt(e.sets)||0, sr=(e.setReps||[]).slice(0,n||undefined);
+    const sets=sr.map(x=>({kg:x.weightKg!=null?x.weightKg:(x.wClr?null:e.weightKg), reps:x.reps||(x.rClr?'':e.reps)||'', done:!!x.done}));
+    if(!sets.length&&(e.weightKg!=null||e.reps)) sets.push({kg:e.weightKg,reps:e.reps||'',done:!!e.done});
+    if(!sets.some(x=>x.kg!=null||x.reps)) continue;
+    const did=sets.filter(x=>x.done); const r={sets:did.length?did:sets,date:d.date||'',day:d.name||''};
+    if(did.length||e.done) best=r; else fallback=r;
+  }
+  return best||fallback;
+}
 function getOrm(workout){
   const k=(workout||'').toUpperCase().replace('LARSON ','').replace(' PRESS','').trim();
   return lifts.current[k]||lifts.current['SQ'];
@@ -477,8 +495,8 @@ function openExDetail(ex,day){
 
   // Weight - show actual weight or calculated
   const wIn=overlay.querySelector('#det-weight');
-  const shownKg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
-  wIn.value=shownKg?toDisplay(shownKg).toFixed(1).replace(/\.0$/,''):'';
+  const shownKg=exDefKg(ex);
+  wIn.value=shownKg?toDisplay(shownKg).toFixed(1).replace(/\.0$/,''):''; wIn.placeholder='—';
   overlay.querySelector('#det-weight-unit').textContent=displayUnit;
   const wCalc0=overlay.querySelector('#det-weight-calc');
   if(wCalc0){
@@ -519,8 +537,9 @@ function closeExDetail(){
     ex.reps=overlay.querySelector('#det-reps').value;
     ex.note=overlay.querySelector('#det-note').value;
     // Weight
-    const wVal=parseFloat(overlay.querySelector('#det-weight').value);
-    ex.weightKg=isNaN(wVal)?null:toKg(wVal);
+    const wRaw=overlay.querySelector('#det-weight').value.trim(), wVal=parseFloat(wRaw);
+    if(wRaw===''){ ex.weightKg=null; ex.wClr=true; }
+    else { ex.weightKg=isNaN(wVal)?null:toKg(wVal); ex.wClr=false; }
     currentDetailEx=null;
   }
   displayUnit=settings.defaultUnit||'kg';
@@ -532,21 +551,19 @@ function syncSetRows(ex,overlay){
   if(!overlay)return;
   const container=overlay.querySelector('#det-set-tracker');
   if(!container)return;
-  const defKg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+  const defKg=exDefKg(ex);
   const planned=ex.reps||'';
   container.querySelectorAll('.set-row').forEach((row,i)=>{
     const sd=(ex.setReps||[])[i];if(!sd)return;
     const wIn=row.querySelector('.set-weight-in');
     if(wIn&&document.activeElement!==wIn){
-      if(sd.weightKg==null){
+      if(sd.weightKg==null&&!sd.wClr&&!wIn.dataset.prev){
         wIn.value=defKg?toDisplay(defKg).toFixed(1).replace(/\.0$/,''):'';
       }
-      wIn.placeholder=defKg?String(Math.round(toDisplay(defKg))):'wt';
     }
     const rIn=row.querySelector('.set-reps-in');
     if(rIn&&document.activeElement!==rIn){
-      if(!sd.reps)rIn.value=planned;
-      rIn.placeholder=planned||'Reps';
+      if(!sd.reps&&!sd.rClr&&!rIn.dataset.prev)rIn.value=planned;
     }
     const uLbl=row.querySelector('.set-row-weight .set-reps-lbl');
     if(uLbl)uLbl.textContent=displayUnit;
@@ -576,35 +593,57 @@ function renderSetRepsTracker(ex,overlay){
 
   container.innerHTML='';
   const planned=ex.reps||'';
+  // grey "last time" numbers only for exercises without a calculated weight (accessories)
+  const prev=(ex.weightKg==null&&!calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout))?prevPerf(ex):null;
+  if(prev){
+    const hd=document.createElement('div'); hd.className='prev-perf';
+    const u=displayUnit, txt=prev.sets.map(x=>(x.kg!=null?Math.round(toDisplay(x.kg)*10)/10:'—')+'×'+(x.reps||'—')).join(' · ');
+    hd.innerHTML='<span class="pp-txt">지난번'+(prev.date?' ('+prev.date.slice(5)+')':'')+' <b>'+txt+'</b> '+u+'</span><button class="pp-same">지난번과 똑같이</button>';
+    hd.querySelector('.pp-same').addEventListener('click',()=>{
+      ex.setReps.slice(0,numSets).forEach((sd,j)=>{ const pv=prev.sets[j]||prev.sets[prev.sets.length-1];
+        if(pv.kg!=null){sd.weightKg=pv.kg;sd.wClr=false;} if(pv.reps){sd.reps=String(pv.reps);sd.rClr=false;} });
+      renderSetRepsTracker(ex,overlay); autoSave(); showToast('지난번 무게·횟수로 채웠어요');
+    });
+    container.appendChild(hd);
+  }
   ex.setReps.slice(0,numSets).forEach((setData,i)=>{
     const row=document.createElement('div');
     row.className='set-row'+(setData.done?' set-row-done':'');
     // Calculate default weight for this set
-    const defKg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
-    const setWt=setData.weightKg!=null?setData.weightKg:defKg;
-    const setWtDisplay=setWt?toDisplay(setWt).toFixed(1):'';
+    const defKg=exDefKg(ex);
+    const setWt=setData.weightKg!=null?setData.weightKg:(setData.wClr?null:defKg);
+    const setWtDisplay=setWt?toDisplay(setWt).toFixed(1).replace(/\.0$/,''):'';
+    const pv=prev?(prev.sets[i]||prev.sets[prev.sets.length-1]):null;
+    const pvKg=pv&&pv.kg!=null?String(Math.round(toDisplay(pv.kg)*10)/10):'', pvReps=pv&&pv.reps?String(pv.reps):'';
+    const repVal=setData.reps||(setData.rClr||prev?'':planned);
 
     row.innerHTML=
       '<span class="set-row-num">Set '+(i+1)+'</span>'
       +'<div class="set-row-reps">'
-        +'<input class="set-reps-in" type="number" inputmode="numeric" value="'+(setData.reps||planned)+'" placeholder="'+(planned||'Reps')+'"/>'
+        +'<input class="set-reps-in" type="number" inputmode="numeric" value="'+repVal+'" placeholder="'+(pvReps||'—')+'" data-prev="'+pvReps+'"/>'
         +'<span class="set-reps-lbl">reps</span>'
       +'</div>'
       +'<div class="set-row-weight">'
-        +'<input class="set-weight-in" type="number" inputmode="decimal" step="2.5" value="'+setWtDisplay+'" placeholder="'+(defKg?Math.round(toDisplay(defKg)):'wt')+'"/>'
+        +'<input class="set-weight-in" type="number" inputmode="decimal" step="2.5" value="'+setWtDisplay+'" placeholder="'+(pvKg||'—')+'" data-prev="'+pvKg+'"/>'
         +'<span class="set-reps-lbl">'+displayUnit+'</span>'
       +'</div>'
       +'<div class="set-row-check'+(setData.done?' done':'')+'" data-si="'+i+'">'+( setData.done?'✓':'')+'</div>';
 
     row.querySelector('.set-reps-in').addEventListener('input',e=>{
-      ex.setReps[i].reps=e.target.value;
+      ex.setReps[i].reps=e.target.value; ex.setReps[i].rClr=e.target.value.trim()==='';
     });
     row.querySelector('.set-weight-in').addEventListener('input',e=>{
       const v=parseFloat(e.target.value);
-      ex.setReps[i].weightKg=isNaN(v)?null:toKg(v);
+      ex.setReps[i].weightKg=isNaN(v)?null:toKg(v); ex.setReps[i].wClr=e.target.value.trim()==='';
     });
     row.querySelector('.set-row-check').addEventListener('click',function(){
       ex.setReps[i].done=!ex.setReps[i].done;
+      // checking a set with empty boxes takes the grey "last time" numbers
+      if(ex.setReps[i].done){
+        const wI=row.querySelector('.set-weight-in'), rI=row.querySelector('.set-reps-in');
+        if(wI.value===''&&wI.dataset.prev){ wI.value=wI.dataset.prev; wI.dispatchEvent(new Event('input')); }
+        if(rI.value===''&&rI.dataset.prev){ rI.value=rI.dataset.prev; rI.dispatchEvent(new Event('input')); }
+      }
       this.classList.toggle('done',ex.setReps[i].done);
       this.textContent=ex.setReps[i].done?'✓':'';
       row.classList.toggle('set-row-done',ex.setReps[i].done);
@@ -876,7 +915,7 @@ function renderDay(day,block,week,di,curId){
     exToShow.forEach(ex=>{
       const row=document.createElement('div');
       row.className='ex-summary-row'+(ex.done?' ex-summary-done':'');row.dataset.exid=ex.id;
-      const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+      const kg=exDefKg(ex);
       const _du=displayUnit; displayUnit=exUnit(ex);
       const wStr=kg?fmt(kg):'—';
       const setsStr=ex.sets?(ex.setsCompleted||0)+'/'+ex.sets+' sets':'';
@@ -1430,7 +1469,7 @@ function showCalDetail(dateStr,entries){
         +'<div style="font-size:10px;color:var(--text3)">'+e.blockName+'</div>'
         +'<div style="margin-left:auto;font-family:var(--fm);font-size:10px;color:var(--text3)">'+done+'/'+total+'</div></div>'
         +e.exercises.filter(ex=>ex.workout).map(ex=>{
-          const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+          const kg=exDefKg(ex);
           return '<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border)">'
             +'<div style="width:18px;height:18px;border-radius:4px;background:'+(ex.done?'var(--acc)':'var(--s3)')+';border:1px solid '+(ex.done?'var(--acc)':'var(--border)')+';display:flex;align-items:center;justify-content:center;font-size:9px;color:'+(ex.done?'var(--acc-text)':'transparent')+'">'+(ex.done?'✓':'')+'</div>'
             +'<div style="flex:1"><div style="font-size:12px;color:'+(ex.done?'var(--text)':'var(--text3)')+'">'+ex.workout+'</div>'
@@ -1572,7 +1611,7 @@ function backupToExcel(silent=false){
   blocks.filter(b=>!b.archived).forEach(block=>{
     const rows=[['WEEK','DAY','DATE','#','WORKOUT','SETS','REPS','RPE','TEMPO','WEIGHT (kg)','NOTE','DONE']];
     block.weeks.forEach(week=>{week.days.forEach(day=>{day.exercises.forEach((ex,ei)=>{
-      const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+      const kg=exDefKg(ex);
       rows.push([ei===0?week.label:'',ei===0?day.name:'',ei===0?(day.date||''):'',ei+1,ex.workout,ex.sets,ex.reps,ex.rpe,ex.tempo,ex.weightKg!=null?+(+ex.weightKg).toFixed(1):'',ex.note||'',ex.done?'V':'']);
     });});});
     XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),block.name.slice(0,31));
@@ -1628,7 +1667,7 @@ window.addEventListener('DOMContentLoaded',()=>{
         if(!currentDetailEx)return;
         const {ex}=currentDetailEx;
         if(id==='det-name')ex.workout=document.getElementById(id).value;
-        if(id==='det-rpe'){ex.rpe=document.getElementById(id).value;}
+        if(id==='det-rpe'){ex.rpe=document.getElementById(id).value; if(ex.weightKg==null) ex.wClr=false;}
         if(id==='det-tempo')ex.tempo=document.getElementById(id).value;
         if(id==='det-reps')ex.reps=document.getElementById(id).value;
         if(id==='det-note')ex.note=document.getElementById(id).value;
@@ -1640,7 +1679,7 @@ window.addEventListener('DOMContentLoaded',()=>{
         if(id==='det-weight'){
           const raw=document.getElementById(id).value.trim();
           const v=parseFloat(raw);
-          ex.weightKg=(raw===''||isNaN(v))?null:toKg(v);
+          ex.weightKg=(raw===''||isNaN(v))?null:toKg(v); ex.wClr=raw==='';
         }
 
         // Any of these change the target weight/reps → push into set rows
@@ -1653,7 +1692,7 @@ window.addEventListener('DOMContentLoaded',()=>{
         // Refresh calculated-weight hint
         const wCalc=document.getElementById('det-weight-calc');
         if(wCalc){
-          const kg=ex.weightKg!=null?ex.weightKg:calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout);
+          const kg=exDefKg(ex);
           if(kg){
             const alt=displayUnit==='kg'?Math.round(kg*KG2LB)+' lb':Math.round(kg/KG2LB)+' kg';
             wCalc.textContent=(ex.weightKg!=null?'Set weight: ':'Calculated: ')+fmt(kg)+' ('+alt+')';
