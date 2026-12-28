@@ -160,7 +160,8 @@ function tempoFactor(tempo, workout){
   // Pause penalty: each second = 10%
   // BP exception: if workout contains 'BP' or 'bench', pause=1 is default = no penalty
   const isBP=workout&&(/bp|bench/i.test(workout)||/larson/i.test(workout));
-  const effectivePause=isBP?Math.max(0,pause-1):pause;
+  if(isBP) return 1; // bench: tempo doesn't change the weight
+  const effectivePause=pause;
   const pausePenalty=effectivePause*0.10;
 
   const total=eccPenalty+pausePenalty;
@@ -177,7 +178,37 @@ function calcWeight(ormKg,rpe,reps,tempo,workout){
   return Math.round(ormKg*f*tf/2.5)*2.5;
 }
 // Exercise-level weight: typed weight, else RPE-calculated — unless the user cleared it on purpose (ex.wClr).
-function exDefKg(ex){ if(ex.weightKg!=null) return ex.weightKg; if(ex.wClr) return null; return calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout); }
+// SQ / BP / DL / OHP with RPE + reps (+ tempo) → automatic weight. A typed weight overrides it;
+// an empty box goes back to automatic.
+function autoKg(ex){ return calcWeight(getOrm(ex.workout),ex.rpe,ex.reps,ex.tempo,ex.workout); }
+function exDefKg(ex){ return ex.weightKg!=null?ex.weightKg:autoKg(ex); }
+// typed value → stored override (null when it just equals the automatic weight)
+function weightFromInput(ex,raw){
+  raw=String(raw==null?'':raw).trim(); const a=autoKg(ex);
+  if(raw===''){ ex.weightKg=null; ex.wClr=!a; return; }
+  const v=parseFloat(raw); if(isNaN(v)) return;
+  const kg=toKg(v); ex.wClr=false; ex.weightKg=(a&&Math.abs(kg-a)<0.3)?null:kg;
+}
+// RPE / reps / tempo changed → weights go back to automatic (sets not yet done too)
+function resetToAuto(ex){
+  if(!autoKg(ex)) return false;
+  ex.weightKg=null; ex.wClr=false;
+  (ex.setReps||[]).forEach(sd=>{ if(!sd.done){ sd.weightKg=null; sd.wClr=false; } });
+  return true;
+}
+function weightHint(ex){
+  const el=document.getElementById('det-weight-calc'); if(!el) return;
+  const a=autoKg(ex), alt=kg=>displayUnit==='kg'?Math.round(kg*KG2LB)+' lb':Math.round(kg/KG2LB)+' kg';
+  if(!a){ el.textContent=ex.weightKg!=null?'직접 입력: '+fmt(ex.weightKg)+' ('+alt(ex.weightKg)+')':''; return; }
+  const why='RPE '+ex.rpe+' · '+ex.reps+'회'+(ex.tempo?' · 템포 '+ex.tempo:'');
+  if(ex.weightKg==null){ el.innerHTML='<span class="wh-auto">자동</span> '+why+' → <b>'+fmt(a)+'</b> ('+alt(a)+')'; return; }
+  el.innerHTML='<span class="wh-man">직접 입력</span> '+fmt(ex.weightKg)+' · 자동이면 '+fmt(a)+' <button class="wh-reset">↺ 자동으로</button>';
+  el.querySelector('.wh-reset').onclick=()=>{
+    resetToAuto(ex); const ov=document.getElementById('ex-detail-overlay');
+    const w=document.getElementById('det-weight'); if(w) w.value=toDisplay(a).toFixed(1).replace(/\.0$/,'');
+    renderSetRepsTracker(ex,ov); weightHint(ex); autoSave(); renderProgram();
+  };
+}
 // Last time this exercise was done (same name, earlier in the program) → per-set weight/reps, shown grey.
 function prevPerf(ex){
   const key=(ex.workout||'').trim().toLowerCase(); if(!key) return null;
@@ -498,13 +529,7 @@ function openExDetail(ex,day){
   const shownKg=exDefKg(ex);
   wIn.value=shownKg?toDisplay(shownKg).toFixed(1).replace(/\.0$/,''):''; wIn.placeholder='—';
   overlay.querySelector('#det-weight-unit').textContent=displayUnit;
-  const wCalc0=overlay.querySelector('#det-weight-calc');
-  if(wCalc0){
-    if(shownKg){
-      const alt=displayUnit==='kg'?Math.round(shownKg*KG2LB)+' lb':Math.round(shownKg/KG2LB)+' kg';
-      wCalc0.textContent=(ex.weightKg!=null?'Set weight: ':'Calculated: ')+fmt(shownKg)+' ('+alt+')';
-    } else wCalc0.textContent='';
-  }
+  weightHint(ex);
 
   // Note
   overlay.querySelector('#det-note').value=ex.note||'';
@@ -537,9 +562,7 @@ function closeExDetail(){
     ex.reps=overlay.querySelector('#det-reps').value;
     ex.note=overlay.querySelector('#det-note').value;
     // Weight
-    const wRaw=overlay.querySelector('#det-weight').value.trim(), wVal=parseFloat(wRaw);
-    if(wRaw===''){ ex.weightKg=null; ex.wClr=true; }
-    else { ex.weightKg=isNaN(wVal)?null:toKg(wVal); ex.wClr=false; }
+    weightFromInput(ex,overlay.querySelector('#det-weight').value);
     currentDetailEx=null;
   }
   displayUnit=settings.defaultUnit||'kg';
@@ -557,7 +580,7 @@ function syncSetRows(ex,overlay){
     const sd=(ex.setReps||[])[i];if(!sd)return;
     const wIn=row.querySelector('.set-weight-in');
     if(wIn&&document.activeElement!==wIn){
-      if(sd.weightKg==null&&!sd.wClr&&!wIn.dataset.prev){
+      if(sd.weightKg==null&&!(sd.wClr&&!autoKg(ex))&&!wIn.dataset.prev){
         wIn.value=defKg?toDisplay(defKg).toFixed(1).replace(/\.0$/,''):'';
       }
     }
@@ -611,7 +634,7 @@ function renderSetRepsTracker(ex,overlay){
     row.className='set-row'+(setData.done?' set-row-done':'');
     // Calculate default weight for this set
     const defKg=exDefKg(ex);
-    const setWt=setData.weightKg!=null?setData.weightKg:(setData.wClr?null:defKg);
+    const setWt=setData.weightKg!=null?setData.weightKg:((setData.wClr&&!autoKg(ex))?null:defKg);
     const setWtDisplay=setWt?toDisplay(setWt).toFixed(1).replace(/\.0$/,''):'';
     const pv=prev?(prev.sets[i]||prev.sets[prev.sets.length-1]):null;
     const pvKg=pv&&pv.kg!=null?String(Math.round(toDisplay(pv.kg)*10)/10):'', pvReps=pv&&pv.reps?String(pv.reps):'';
@@ -634,7 +657,11 @@ function renderSetRepsTracker(ex,overlay){
     });
     row.querySelector('.set-weight-in').addEventListener('input',e=>{
       const v=parseFloat(e.target.value);
-      ex.setReps[i].weightKg=isNaN(v)?null:toKg(v); ex.setReps[i].wClr=e.target.value.trim()==='';
+      const dk=exDefKg(ex);
+      ex.setReps[i].weightKg=isNaN(v)?null:((autoKg(ex)&&dk&&Math.abs(toKg(v)-dk)<0.3)?null:toKg(v)); ex.setReps[i].wClr=e.target.value.trim()==='';
+    });
+    row.querySelector('.set-weight-in').addEventListener('change',e=>{
+      const dk=exDefKg(ex); if(e.target.value.trim()===''&&autoKg(ex)&&dk) e.target.value=toDisplay(dk).toFixed(1).replace(/\.0$/,'');
     });
     row.querySelector('.set-row-check').addEventListener('click',function(){
       ex.setReps[i].done=!ex.setReps[i].done;
@@ -1662,14 +1689,22 @@ window.addEventListener('DOMContentLoaded',()=>{
       openNote(currentDetailEx.ex,currentDetailEx.ex.workout||'Note');
     });
     // Auto-save fields on input
+    document.getElementById('det-weight')?.addEventListener('change',e=>{
+      if(!currentDetailEx) return; const ex=currentDetailEx.ex;
+      if(e.target.value.trim()===''&&autoKg(ex)) e.target.value=toDisplay(autoKg(ex)).toFixed(1).replace(/\.0$/,'');
+    });
     ['det-name','det-rpe','det-tempo','det-sets','det-reps','det-weight','det-note'].forEach(id=>{
       document.getElementById(id)?.addEventListener('input',()=>{
         if(!currentDetailEx)return;
         const {ex}=currentDetailEx;
         if(id==='det-name')ex.workout=document.getElementById(id).value;
-        if(id==='det-rpe'){ex.rpe=document.getElementById(id).value; if(ex.weightKg==null) ex.wClr=false;}
+        if(id==='det-rpe')ex.rpe=document.getElementById(id).value;
         if(id==='det-tempo')ex.tempo=document.getElementById(id).value;
         if(id==='det-reps')ex.reps=document.getElementById(id).value;
+        if((id==='det-rpe'||id==='det-tempo'||id==='det-reps'||id==='det-name')&&resetToAuto(ex)){
+          const w=document.getElementById('det-weight'); if(w) w.value=toDisplay(autoKg(ex)).toFixed(1).replace(/\.0$/,'');
+          renderSetRepsTracker(ex,detOverlay);
+        }
         if(id==='det-note')ex.note=document.getElementById(id).value;
         if(id==='det-sets'){
           ex.sets=document.getElementById(id).value;
@@ -1677,9 +1712,7 @@ window.addEventListener('DOMContentLoaded',()=>{
           updateExDone(ex,detOverlay);
         }
         if(id==='det-weight'){
-          const raw=document.getElementById(id).value.trim();
-          const v=parseFloat(raw);
-          ex.weightKg=(raw===''||isNaN(v))?null:toKg(v); ex.wClr=raw==='';
+          weightFromInput(ex,document.getElementById(id).value);
         }
 
         // Any of these change the target weight/reps → push into set rows
@@ -1689,17 +1722,7 @@ window.addEventListener('DOMContentLoaded',()=>{
 
         autoSave();
 
-        // Refresh calculated-weight hint
-        const wCalc=document.getElementById('det-weight-calc');
-        if(wCalc){
-          const kg=exDefKg(ex);
-          if(kg){
-            const alt=displayUnit==='kg'?Math.round(kg*KG2LB)+' lb':Math.round(kg/KG2LB)+' kg';
-            wCalc.textContent=(ex.weightKg!=null?'Set weight: ':'Calculated: ')+fmt(kg)+' ('+alt+')';
-          } else {
-            wCalc.textContent='';
-          }
-        }
+        weightHint(ex);
       });
     });
   }

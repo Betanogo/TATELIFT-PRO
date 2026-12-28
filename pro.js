@@ -29,6 +29,18 @@ window.getOrm=function(workout){
   if(/^\s*(ohp|overhead press|military press|strict press|press)\s*$/i.test(workout||'')) return lifts.current.OHP||null;
   return null;
 };
+// One-time fix (saved with the program, so it runs once across devices): weights that were
+// frozen when an exercise was closed go back to automatic for SBD/OHP sessions not done yet.
+function autoWeightFix(){
+  if(lifts.autoW||!blocks.length) return; let n=0;
+  blocks.forEach(b=>b.weeks.forEach(w=>w.days.forEach(d=>d.exercises.forEach(ex=>{
+    if(ex.done||ex.test1rm||ex.wSrc||ex.weightKg==null||!autoKg(ex)) return;
+    ex.weightKg=null; ex.wClr=false; (ex.setReps||[]).forEach(sd=>{ if(!sd.done){ sd.weightKg=null; sd.wClr=false; } }); n++;
+  }))));
+  lifts.autoW=1; autoSave(); renderProgram(); if(n) console.log('auto weight restored on',n,'exercises');
+}
+// after the program has loaded (DOMContentLoaded) and after the first cloud sync
+addEventListener('load',()=>{ setTimeout(autoWeightFix,0); setTimeout(autoWeightFix,6000); });
 renderProgram();
 
 // ── days ──
@@ -250,7 +262,7 @@ function renderSheet(){
     const picks=[...$('pro-sheet-box').querySelectorAll('.ps-row input:checked')].map(c=>rows[+c.dataset.i].ex);
     if(!picks.length){ showToast('적용할 세트를 체크하세요'); return; }
     pushUndo();
-    picks.forEach(ex=>{ ex.weightKg=calcWeight(m.e1rm,ex.rpe,ex.reps,ex.tempo,ex.workout); });
+    picks.forEach(ex=>{ ex.weightKg=calcWeight(m.e1rm,ex.rpe,ex.reps,ex.tempo,ex.workout); ex.wSrc='vbt'; });
     x.d.proE1rm=Object.assign(x.d.proE1rm||{},{[m.lift]:{e1rm:+m.e1rm.toFixed(1),from:`${m.wkg.toFixed(1)}x${m.reps}${m.v?' v'+m.v.toFixed(2):''}@${m.rpeLbl||m.rpe||''}`,at:Date.now()}});
     renderProgram(); autoSave(); closeSheet();
     showToast(`${LIFT_NAME[m.lift]} ${picks.length}세트 적용 ✓`,2800);
@@ -366,13 +378,12 @@ function refreshDetailUnit(){
   const {ex}=currentDetailEx; displayUnit=exUnit(ex); renderSetRepsTracker(ex,ov);
   const w=$('det-weight'); if(w) w.value=ex.weightKg!=null?toDisplay(ex.weightKg).toFixed(1).replace(/\.0$/,''):'';
   const u=$('det-weight-unit'); if(u) u.textContent=displayUnit;
-  const wc=$('det-weight-calc'); if(wc){ const kg=exDefKg(ex);
-    wc.textContent=kg?(ex.weightKg!=null?'Set weight: ':'Calculated: ')+fmt(kg)+' ('+(displayUnit==='kg'?Math.round(kg*KG2LB)+' lb':Math.round(kg/KG2LB)+' kg')+')':''; }
+  weightHint(ex);
 }
 function toggleUnit(){
   if(currentDetailEx){
     const {ex}=currentDetailEx; const w=$('det-weight');
-    if(w){ const v=parseFloat(w.value); if(!isNaN(v)&&ex.weightKg!=null) ex.weightKg=toKg(v); }
+    if(w) weightFromInput(ex,w.value);
     ex.unit=exUnit(ex)==='kg'?'lb':'kg'; refreshDetailUnit();
     renderProgram(); displayUnit=exUnit(ex); autoSave(); showToast('이 운동만 '+ex.unit+' 로 표시');
     return;
@@ -433,7 +444,7 @@ function cpCommit(){
 }
 function cpLive(){ if(cpIn&&cpExpr===''&&cpIn.value!==''){ cpIn.value=''; cpIn.dispatchEvent(new Event('input',{bubbles:true})); return; }
   if(cpIn&&!/[÷×−+(]$/.test(cpExpr)){ const v=cpEval(cpExpr); if(v!=null&&!/[÷×−+()]/.test(cpExpr.replace(/^-/,''))){ cpIn.value=String(v); cpIn.dispatchEvent(new Event('input',{bubbles:true})); } } }
-function cpClose(save){ if(save) cpCommit(); if(cpIn) cpIn.classList.remove('cp-target'); cpIn=null; $('calc-pad').classList.remove('open'); document.body.classList.remove('calc-open'); }
+function cpClose(save){ if(save){ cpCommit(); if(cpIn) cpIn.dispatchEvent(new Event('change',{bubbles:true})); } if(cpIn) cpIn.classList.remove('cp-target'); cpIn=null; $('calc-pad').classList.remove('open'); document.body.classList.remove('calc-open'); }
 document.addEventListener('pointerdown',e=>{
   const inp=e.target.closest(CP_SEL);
   if(inp){ e.preventDefault(); if(cpIn&&cpIn!==inp) cpCommit(); cpOpen(inp); return; }
