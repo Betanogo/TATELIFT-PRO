@@ -160,8 +160,7 @@ function tempoFactor(tempo, workout){
   // Pause penalty: each second = 10%
   // BP exception: if workout contains 'BP' or 'bench', pause=1 is default = no penalty
   const isBP=workout&&(/bp|bench/i.test(workout)||/larson/i.test(workout));
-  if(isBP) return 1; // bench: tempo doesn't change the weight
-  const effectivePause=pause;
+  const effectivePause=isBP?Math.max(0,pause-1):pause; // bench: 1 s pause (111) is the comp default
   const pausePenalty=effectivePause*0.10;
 
   const total=eccPenalty+pausePenalty;
